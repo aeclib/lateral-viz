@@ -1,0 +1,20 @@
+# Local agent artifacts
+.gemini/
+
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+
+# Local environment files
+.env
+.env.local
+.env.*.local
+
+# Logs & editor files
+*.log
+.DS_Store
+.vscode/*
+!.vscode/extensions.json

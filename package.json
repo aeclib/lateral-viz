@@ -1,0 +1,33 @@
+{
+  "name": "@aeclib/lateral-viz",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Free, open-source client-side lateral wind and seismic load visualizer built by aeclib",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "bundle:aeclib": "python3 scripts/bundle-aeclib.py"
+  },
+  "dependencies": {
+    "@solidjs/web": "^2.0.4",
+    "solid-js": "^2.0.4",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
+    "autoprefixer": "^10.4.19",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.3",
+    "typescript": "^5.3.3",
+    "vite": "^8.3.8",
+    "vitest": "^4.1.10"
+  },
+  "overrides": {
+    "solid-js": "$solid-js"
+  }
+}
