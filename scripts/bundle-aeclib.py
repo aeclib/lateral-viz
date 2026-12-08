@@ -107,9 +107,26 @@ def main() -> None:
         default=repo_root / "public" / "wheels",
         help="Output directory for wheel and manifest (default: public/wheels)",
     )
+    parser.add_argument(
+        "--allow-existing",
+        action="store_true",
+        help="Skip rebuilding if --source does not exist and public/wheels/manifest.json is already present",
+    )
     args = parser.parse_args()
 
-    wheel_path = build_wheel(args.source.resolve(), args.out.resolve())
+    source_dir = args.source.resolve()
+    out_dir = args.out.resolve()
+    if args.allow_existing and not (source_dir / "pyproject.toml").exists():
+        manifest_path = out_dir / "manifest.json"
+        if manifest_path.exists():
+            print(f"Using existing aeclib wheel manifest at {manifest_path}")
+            return
+        raise FileNotFoundError(
+            f"Sibling aeclib repo not found at {source_dir} and no prebuilt wheel exists in {out_dir}. "
+            "Pass --source <path-to-aeclib> to build the wheel."
+        )
+
+    wheel_path = build_wheel(source_dir, out_dir)
     size_kb = wheel_path.stat().st_size / 1024.0
     print(f"Bundled {wheel_path.name} ({size_kb:.1f} KB) -> {wheel_path.parent}")
 

@@ -1,6 +1,10 @@
 # Local agent artifacts
 .gemini/
 
+# Build-time bundled aeclib wheels & CI checkout dir
+public/wheels/
+.aeclib-src/
+
 # Dependencies
 node_modules/
 

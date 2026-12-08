@@ -15,18 +15,32 @@ concurrency:
   group: 'pages'
   cancel-in-progress: false
 
+env:
+  # Branch, tag, or commit SHA of aeclib/aeclib to bundle into the static Pyodide wheel
+  AECLIB_REF: main
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
+      - name: Checkout lateral-viz
         uses: actions/checkout@v4
+
+      - name: Checkout aeclib
+        uses: actions/checkout@v4
+        with:
+          repository: aeclib/aeclib
+          ref: ${{ env.AECLIB_REF }}
+          path: .aeclib-src
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
+      - name: Bundle aeclib Wheel for Pyodide
+        run: python3 scripts/bundle-aeclib.py --source .aeclib-src
 
       - name: Install Dependencies
         run: npm ci
