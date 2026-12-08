@@ -15,7 +15,6 @@ export type LfrsType = 'wood_shear' | 'steel_smf' | 'steel_scbf' | 'conc_sw' | '
 export interface LateralConfig {
   // Meta & View
   code: IbcCodeId;
-  cmp: IbcCodeId | null;
   view: ViewMode;
   lvl: number | 'all';
   mode: LoadDisplayMode;
@@ -209,19 +208,6 @@ export interface SeismicAnalysisResult {
   advisories: AdvisoryItem[];
 }
 
-export interface EditionComparisonSummary {
-  compareCode: IbcCodeId;
-  edition: string;
-  windBaseShearKips: number;
-  seismicBaseShearKips: number;
-  windDeltaPct: number;
-  seismicDeltaPct: number;
-  k_h: number;
-  k_e: number;
-  s_ds: number;
-  s_d1: number;
-}
-
 export interface LateralAnalysisResult {
   code: IbcCodeId;
   asceEdition: string;
@@ -233,7 +219,6 @@ export interface LateralAnalysisResult {
   governing: 'wind' | 'seismic' | 'tie';
   governingBaseShearKips: number;
   advisories: AdvisoryItem[];
-  comparison: EditionComparisonSummary | null;
   calcMs: number;
 }
 

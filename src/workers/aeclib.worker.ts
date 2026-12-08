@@ -140,27 +140,6 @@ def eval_lateral_json(payload_json: str) -> str:
             seen.add(item["code"])
             advisories.append(item)
 
-    comparison = None
-    cmp_code = cfg.get("cmp")
-    if cmp_code and cmp_code != code_id:
-        cmp_w, cmp_s = _run_edition(cfg, str(cmp_code), w_factor, s_factor)
-        cmp_vw = float(cmp_w["base_shear_kips"])
-        cmp_vs = float(cmp_s["base_shear_kips"])
-        w_delta = ((vw - cmp_vw) / cmp_vw * 100.0) if cmp_vw > 0 else 0.0
-        s_delta = ((vs - cmp_vs) / cmp_vs * 100.0) if cmp_vs > 0 else 0.0
-        comparison = {
-            "compareCode": str(cmp_code),
-            "edition": resolve_asce_edition(str(cmp_code)).value,
-            "windBaseShearKips": round(cmp_vw, 4),
-            "seismicBaseShearKips": round(cmp_vs, 4),
-            "windDeltaPct": round(w_delta, 2),
-            "seismicDeltaPct": round(s_delta, 2),
-            "k_h": cmp_w["k_h"],
-            "k_e": cmp_w["criteria"]["k_e"],
-            "s_ds": cmp_s["spectrum"]["s_ds"],
-            "s_d1": cmp_s["spectrum"]["s_d1"],
-        }
-
     return json.dumps({
         "code": code_id,
         "asceEdition": asce_ed,
@@ -172,7 +151,6 @@ def eval_lateral_json(payload_json: str) -> str:
         "governing": governing,
         "governingBaseShearKips": round(gov_val, 4),
         "advisories": advisories,
-        "comparison": comparison,
     })
 `;
 

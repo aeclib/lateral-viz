@@ -11,7 +11,6 @@ describe('URL query param serialization (urlSync)', () => {
     const custom = {
       ...DEFAULT_CONFIG,
       code: 'ibc2018' as const,
-      cmp: 'ibc2024' as const,
       mode: 'both' as const,
       basis: 'asd' as const,
       L: 100,
@@ -35,7 +34,6 @@ describe('URL query param serialization (urlSync)', () => {
     const query = encodeConfigToQuery(custom);
     expect(query).toContain('v=1');
     expect(query).toContain('code=ibc2018');
-    expect(query).toContain('cmp=ibc2024');
     expect(query).toContain('consKe=0');
 
     const { config, adjustedKeys } = decodeQueryToConfig(query);

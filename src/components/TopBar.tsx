@@ -89,35 +89,11 @@ export function TopBar(props: TopBarProps) {
             <select
               value={props.config.code}
               onChange={(e) => {
-                const nextCode = e.currentTarget.value as IbcCodeId;
-                props.onPatch({
-                  code: nextCode,
-                  cmp: props.config.cmp === nextCode ? null : props.config.cmp,
-                });
+                props.onPatch({ code: e.currentTarget.value as IbcCodeId });
               }}
               class="px-2 py-1 rounded-lg text-xs font-mono font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
             >
               {IBC_EDITIONS.map((ed) => (
-                <option value={ed.id}>
-                  {ed.label} ({ed.asceLabel})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Optional Compare Edition */}
-          <div class="flex items-center gap-1.5">
-            <label class="text-[11px] font-mono text-slate-500 dark:text-slate-400">vs</label>
-            <select
-              value={props.config.cmp ?? ''}
-              onChange={(e) => {
-                const val = e.currentTarget.value;
-                props.onPatch({ cmp: val ? (val as IbcCodeId) : null });
-              }}
-              class="px-2 py-1 rounded-lg text-xs font-mono bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
-            >
-              <option value="">No Diff</option>
-              {IBC_EDITIONS.filter((ed) => ed.id !== props.config.code).map((ed) => (
                 <option value={ed.id}>
                   {ed.label} ({ed.asceLabel})
                 </option>

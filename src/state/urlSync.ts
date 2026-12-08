@@ -106,10 +106,6 @@ export function decodeQueryToConfig(search: string): ParsedUrlResult {
   }
 
   // Special nullable / union keys
-  if (params.has('cmp')) {
-    const raw = params.get('cmp');
-    candidate.cmp = raw ? raw : null;
-  }
   if (params.has('preset')) {
     const raw = params.get('preset');
     candidate.preset = raw ? raw : null;

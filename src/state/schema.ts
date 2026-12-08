@@ -31,7 +31,6 @@ export const SITE_CLASS_OPTIONS: { id: SeismicSiteClass; label: string; asce22On
 
 export const DEFAULT_CONFIG: LateralConfig = {
   code: 'ibc2024',
-  cmp: null,
   view: 'iso',
   lvl: 'all',
   mode: 'both',
@@ -225,7 +224,6 @@ export const HAZARD_PRESETS: HazardPreset[] = [
 
 export const lateralConfigSchema = z.object({
   code: z.enum(['ibc2015', 'ibc2018', 'ibc2021', 'ibc2024']),
-  cmp: z.enum(['ibc2015', 'ibc2018', 'ibc2021', 'ibc2024']).nullable(),
   view: z.enum(['iso', 'elev', 'plan']),
   lvl: z.union([z.literal('all'), z.number().int().min(1).max(9)]),
   mode: z.enum(['wind', 'seismic', 'both']),

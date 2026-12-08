@@ -6,11 +6,6 @@ interface SummaryBarProps {
   calcError: string | null;
 }
 
-function formatDelta(pct: number): string {
-  const sign = pct > 0 ? '+' : '';
-  return `${sign}${pct.toFixed(1)}%`;
-}
-
 export function SummaryBar(props: SummaryBarProps) {
   return (
     <div class="space-y-4">
@@ -34,19 +29,6 @@ export function SummaryBar(props: SummaryBarProps) {
             <span class="font-mono uppercase tracking-wider text-slate-500">
               Wind Base Shear ({props.result ? `${props.result.windLoadFactor}W` : 'W'})
             </span>
-            {props.result?.comparison && (
-              <span
-                class={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
-                  props.result.comparison.windDeltaPct > 0
-                    ? 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
-                    : props.result.comparison.windDeltaPct < 0
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                {formatDelta(props.result.comparison.windDeltaPct)} vs {props.result.comparison.compareCode.toUpperCase()}
-              </span>
-            )}
           </div>
           <div class="mt-1 flex items-baseline gap-2">
             <span class="text-2xl font-bold font-mono text-amber-600 dark:text-amber-400">
@@ -80,20 +62,6 @@ export function SummaryBar(props: SummaryBarProps) {
             <span class="font-mono uppercase tracking-wider text-slate-500">
               Seismic Base Shear ({props.result ? `${props.result.seismicLoadFactor}E` : 'E'})
             </span>
-            {props.result?.comparison && (
-              <span
-                class={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
-                  props.result.comparison.seismicDeltaPct > 0
-                    ? 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
-                    : props.result.comparison.seismicDeltaPct < 0
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                {formatDelta(props.result.comparison.seismicDeltaPct)} vs{' '}
-                {props.result.comparison.compareCode.toUpperCase()}
-              </span>
-            )}
           </div>
           <div class="mt-1 flex items-baseline gap-2">
             <span class="text-2xl font-bold font-mono text-violet-600 dark:text-violet-400">
