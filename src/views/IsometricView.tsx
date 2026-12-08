@@ -4,7 +4,7 @@ import {
   buildBuildingScene,
   isFaceFrontFacing,
   type FaceRole,
-  type LoadArrow3D,
+  type LoadStrip3D,
   type MeshFace,
 } from '../geometry/buildingMesh';
 import {
@@ -14,6 +14,7 @@ import {
   projectPolygon,
   type IsoCornerPreset,
 } from '../geometry/projection';
+import { computeStoryShears } from '../geometry/storyShear';
 
 interface IsometricViewProps {
   config: LateralConfig;
@@ -38,23 +39,23 @@ function getFaceFill(role: FaceRole, pressurePsf: number | null, showHeatmap: bo
 
   const p = Math.abs(pressurePsf ?? 15);
   if (role === 'windward') {
-    const alpha = Math.max(0.22, Math.min(0.78, p / 42));
+    const alpha = Math.max(0.2, Math.min(0.68, p / 48));
     return `rgba(245, 158, 11, ${alpha.toFixed(2)})`;
   }
   if (role === 'leeward') {
-    const alpha = Math.max(0.18, Math.min(0.62, p / 35));
+    const alpha = Math.max(0.16, Math.min(0.55, p / 38));
     return `rgba(14, 165, 233, ${alpha.toFixed(2)})`;
   }
   if (role === 'side') {
-    const alpha = Math.max(0.12, Math.min(0.42, p / 55));
+    const alpha = Math.max(0.1, Math.min(0.36, p / 60));
     return `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
   }
   if (role === 'roof_windward' || role === 'roof_leeward' || role === 'roof_flat') {
-    const alpha = Math.max(0.18, Math.min(0.55, p / 55));
+    const alpha = Math.max(0.16, Math.min(0.48, p / 58));
     return `rgba(99, 102, 241, ${alpha.toFixed(2)})`;
   }
   if (role === 'parapet') {
-    return 'rgba(251, 146, 60, 0.55)';
+    return 'rgba(251, 146, 60, 0.5)';
   }
   return 'rgba(226, 232, 240, 0.8)';
 }
@@ -92,26 +93,32 @@ export function IsometricView(props: IsometricViewProps) {
   };
 
   const scene = createMemo(() => buildBuildingScene(props.config, props.result));
+  const shearRows = createMemo(() => (props.result ? computeStoryShears(props.result) : []));
 
-  const camera = createMemo(() =>
-    autoFitIsoCamera(
+  const showWind = () => props.config.mode === 'wind' || props.config.mode === 'both';
+  const showSeismic = () => props.config.mode === 'seismic' || props.config.mode === 'both';
+
+  // Shift building slightly left to leave clean room on right for Story Shear (plf) panel
+  const camera = createMemo(() => {
+    const cam = autoFitIsoCamera(
       props.config.L,
       props.config.B,
       scene().totalH,
       azimuth(),
       elevation(),
-      760,
+      580,
       460,
-    ),
-  );
+    );
+    return { ...cam, originX: cam.originX + 10 };
+  });
 
-  // Depth-sorted visible faces (painter's algorithm)
+  // Depth-sorted visible building faces (painter's algorithm)
   const projectedFaces = createMemo(() => {
     const cam = camera();
     const az = azimuth();
     const el = elevation();
     const s = scene();
-    const heat = showHeatmap() && (props.config.mode === 'wind' || props.config.mode === 'both');
+    const heat = showHeatmap() && showWind();
 
     const visible: {
       face: MeshFace;
@@ -159,27 +166,36 @@ export function IsometricView(props: IsometricViewProps) {
     }));
   });
 
-  // Depth-sorted arrows split into behind-building and in-front-of-building
-  const projectedArrows = createMemo(() => {
+  // Depth-sorted continuous load strips split behind / in front of building
+  const projectedStrips = createMemo(() => {
     const cam = camera();
-    const arr = scene().arrows.map((a) => {
-      const p1 = projectPoint(a.tail, cam);
-      const p2 = projectPoint(a.tip, cam);
+    const list = scene().strips.map((strip) => {
+      const poly = projectPolygon(strip.polygon, cam);
+      const edgeA = projectPoint(strip.outerEdge[0], cam);
+      const edgeB = projectPoint(strip.outerEdge[1], cam);
+      const labelPt = projectPoint(strip.labelAnchor, cam);
+      const ticks = strip.ticks.map((tk) => {
+        const p1 = projectPoint(tk.tail, cam);
+        const p2 = projectPoint(tk.tip, cam);
+        return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+      });
       return {
-        arrow: a,
-        x1: p1.x,
-        y1: p1.y,
-        x2: p2.x,
-        y2: p2.y,
-        avgDepth: 0.5 * (p1.depth + p2.depth),
+        strip,
+        pointsStr: poly.pointsStr,
+        avgDepth: poly.avgDepth,
+        edgeA,
+        edgeB,
+        labelPt,
+        ticks,
       };
     });
-    arr.sort((a, b) => a.avgDepth - b.avgDepth);
-    return arr;
+    // Sort back-to-front; for equal depth draw larger strip behind smaller strip
+    list.sort((a, b) => a.avgDepth - b.avgDepth || b.strip.lineLoadPlf - a.strip.lineLoadPlf);
+    return list;
   });
 
-  const behindArrows = createMemo(() => projectedArrows().filter((a) => a.avgDepth < 0));
-  const frontArrows = createMemo(() => projectedArrows().filter((a) => a.avgDepth >= 0));
+  const behindStrips = createMemo(() => projectedStrips().filter((s) => s.avgDepth < 0));
+  const frontStrips = createMemo(() => projectedStrips().filter((s) => s.avgDepth >= 0));
 
   // Dimension anchor points
   const dimensions = createMemo(() => {
@@ -190,42 +206,106 @@ export function IsometricView(props: IsometricViewProps) {
     return {
       lenPos: projectPoint({ x: 0, y: -hy - 9, z: 0 }, cam),
       widPos: projectPoint({ x: -hx - 10, y: 0, z: 0 }, cam),
-      hBot: projectPoint({ x: hx + 6, y: -hy, z: 0 }, cam),
-      hTop: projectPoint({ x: hx + 6, y: -hy, z: eaveH }, cam),
-      hMid: projectPoint({ x: hx + 11, y: -hy, z: eaveH / 2 }, cam),
-      northVec: projectPoint({ x: 0, y: 18, z: 0 }, { azimuthDeg: azimuth(), elevationDeg: 0, scale: 1, originX: 0, originY: 0 }),
+      hBot: projectPoint({ x: hx + 5, y: -hy, z: 0 }, cam),
+      hTop: projectPoint({ x: hx + 5, y: -hy, z: eaveH }, cam),
+      hMid: projectPoint({ x: hx + 10, y: -hy, z: eaveH / 2 }, cam),
+      northVec: projectPoint(
+        { x: 0, y: 16, z: 0 },
+        { azimuthDeg: azimuth(), elevationDeg: 0, scale: 1, originX: 0, originY: 0 },
+      ),
     };
   });
 
-  const renderArrow = (item: { arrow: LoadArrow3D; x1: number; y1: number; x2: number; y2: number }) => {
-    const isWind = item.arrow.kind === 'wind';
-    const isHighlighted = hoveredLevel() === item.arrow.level;
+  const renderStrip = (item: {
+    strip: LoadStrip3D;
+    pointsStr: string;
+    edgeA: { x: number; y: number };
+    edgeB: { x: number; y: number };
+    labelPt: { x: number; y: number };
+    ticks: { x1: number; y1: number; x2: number; y2: number }[];
+  }) => {
+    const isWind = item.strip.kind === 'wind';
+    const isHighlighted = hoveredLevel() === item.strip.level;
+    const dimmed = hoveredLevel() !== null && !isHighlighted;
+    const strokeColor = isWind ? '#d97706' : '#7c3aed';
+    const fillColor = isWind
+      ? isHighlighted
+        ? 'rgba(245, 158, 11, 0.34)'
+        : 'rgba(245, 158, 11, 0.18)'
+      : isHighlighted
+        ? 'rgba(139, 92, 246, 0.34)'
+        : 'rgba(139, 92, 246, 0.17)';
+
     return (
-      <line
-        x1={item.x1}
-        y1={item.y1}
-        x2={item.x2}
-        y2={item.y2}
-        stroke={isWind ? '#f59e0b' : '#8b5cf6'}
-        stroke-width={isHighlighted ? '3' : '2'}
-        stroke-linecap="round"
-        stroke-dasharray={isWind ? undefined : '4 2'}
-        marker-end={isWind ? 'url(#iso-wind-arrow)' : 'url(#iso-seismic-arrow)'}
+      <g
         class="cursor-pointer transition-opacity"
-        opacity={hoveredLevel() !== null && !isHighlighted ? 0.35 : 0.95}
+        opacity={dimmed ? 0.3 : 1}
         onPointerEnter={() => {
-          setHoveredLevel(item.arrow.level);
+          setHoveredLevel(item.strip.level);
           setHoverInfo({
-            title: `${item.arrow.label} (${item.arrow.elevationFt.toFixed(1)} ft) — ${isWind ? 'Wind' : 'Seismic'}`,
-            detail: `Level Load F = ${item.arrow.forceKips.toFixed(2)} kips`,
-            subdetail: `Across-width w = ${item.arrow.lineLoadPlf.toFixed(0)} plf`,
+            title: `${item.strip.label} (${item.strip.elevationFt.toFixed(1)} ft) — ${isWind ? 'Wind' : 'Seismic'}`,
+            detail: `Applied Level Load: ${item.strip.lineLoadPlf.toFixed(0)} plf (${item.strip.forceKips.toFixed(2)} kips)`,
+            subdetail: `Story ${item.strip.level} Shear Below: ${item.strip.storyShearPlf.toFixed(0)} plf (${item.strip.storyShearKips.toFixed(2)} kips)`,
           });
         }}
         onPointerLeave={() => {
           setHoveredLevel(null);
           setHoverInfo(null);
         }}
-      />
+      >
+        {/* Translucent distributed load strip */}
+        <polygon
+          points={item.pointsStr}
+          fill={fillColor}
+          stroke={strokeColor}
+          stroke-opacity={isHighlighted ? '0.9' : '0.45'}
+          stroke-width={isHighlighted ? '1.3' : '0.8'}
+          stroke-linejoin="round"
+        />
+
+        {/* Crisp outer load-envelope edge */}
+        <line
+          x1={item.edgeA.x}
+          y1={item.edgeA.y}
+          x2={item.edgeB.x}
+          y2={item.edgeB.y}
+          stroke={strokeColor}
+          stroke-width={isHighlighted ? '2.4' : '1.7'}
+          stroke-dasharray={isWind ? undefined : '5 3'}
+        />
+
+        {/* Faint evenly-spaced interval arrows inside the strip */}
+        <g pointer-events="none">
+          {item.ticks.map((tk) => (
+            <line
+              x1={tk.x1}
+              y1={tk.y1}
+              x2={tk.x2}
+              y2={tk.y2}
+              stroke={strokeColor}
+              stroke-opacity={isHighlighted ? '0.78' : '0.42'}
+              stroke-width="1.15"
+              stroke-linecap="round"
+              marker-end={isWind ? 'url(#iso-wind-tick)' : 'url(#iso-seismic-tick)'}
+            />
+          ))}
+        </g>
+
+        {/* Inline applied level plf label on outer edge (shown for single mode or hovered / top & bottom levels) */}
+        {(props.config.mode !== 'both' || isHighlighted || item.strip.level === props.config.stories) && (
+          <text
+            x={item.labelPt.x}
+            y={item.labelPt.y - (isWind ? 3 : -9)}
+            text-anchor="middle"
+            pointer-events="none"
+            class={`font-mono text-[9.5px] font-semibold ${
+              isWind ? 'fill-amber-700 dark:fill-amber-300' : 'fill-violet-700 dark:fill-violet-300'
+            }`}
+          >
+            {item.strip.lineLoadPlf.toFixed(0)} plf
+          </text>
+        )}
+      </g>
     );
   };
 
@@ -260,16 +340,16 @@ export function IsometricView(props: IsometricViewProps) {
             Wind Pressure Map
           </label>
           <div class="hidden md:flex items-center gap-2.5 font-mono text-[11px] text-slate-500">
-            {(props.config.mode === 'wind' || props.config.mode === 'both') && (
+            {showWind() && (
               <span class="flex items-center gap-1">
-                <span class="inline-block w-3 h-0.5 bg-amber-500" />
-                Wind
+                <span class="inline-block w-3 h-2 rounded-xs bg-amber-500/30 border border-amber-600" />
+                Wind Strip
               </span>
             )}
-            {(props.config.mode === 'seismic' || props.config.mode === 'both') && (
+            {showSeismic() && (
               <span class="flex items-center gap-1">
-                <span class="inline-block w-3 h-0.5 bg-violet-500 border-b border-dashed" />
-                Seismic
+                <span class="inline-block w-3 h-2 rounded-xs bg-violet-500/30 border border-violet-600 border-dashed" />
+                Seismic Strip
               </span>
             )}
           </div>
@@ -279,10 +359,10 @@ export function IsometricView(props: IsometricViewProps) {
       {/* SVG Canvas */}
       <div class="relative flex-1 flex items-center justify-center p-2 min-h-[420px]">
         <svg
-          viewBox="0 0 760 460"
+          viewBox="0 0 780 460"
           class="w-full h-full max-h-[500px] select-none cursor-grab active:cursor-grabbing touch-none"
           role="img"
-          aria-label="Interactive 2.5D isometric lateral load SVG diagram"
+          aria-label="Interactive 2.5D isometric lateral load SVG diagram with distributed load strips and story shear plf values"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -290,26 +370,26 @@ export function IsometricView(props: IsometricViewProps) {
         >
           <defs>
             <marker
-              id="iso-wind-arrow"
+              id="iso-wind-tick"
               viewBox="0 0 10 10"
               refX="8"
               refY="5"
-              markerWidth="5.5"
-              markerHeight="5.5"
+              markerWidth="4.5"
+              markerHeight="4.5"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#f59e0b" />
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#d97706" fill-opacity="0.7" />
             </marker>
             <marker
-              id="iso-seismic-arrow"
+              id="iso-seismic-tick"
               viewBox="0 0 10 10"
               refX="8"
               refY="5"
-              markerWidth="5.5"
-              markerHeight="5.5"
+              markerWidth="4.5"
+              markerHeight="4.5"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#8b5cf6" />
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#7c3aed" fill-opacity="0.7" />
             </marker>
             <pattern id="iso-draft-grid" width="24" height="24" patternUnits="userSpaceOnUse">
               <path
@@ -322,7 +402,7 @@ export function IsometricView(props: IsometricViewProps) {
             </pattern>
           </defs>
 
-          <rect width="760" height="460" fill="url(#iso-draft-grid)" class="text-slate-900 dark:text-slate-100" />
+          <rect width="780" height="460" fill="url(#iso-draft-grid)" class="text-slate-900 dark:text-slate-100" />
 
           {/* Ground pad */}
           <polygon
@@ -332,8 +412,8 @@ export function IsometricView(props: IsometricViewProps) {
             stroke-dasharray="4 3"
           />
 
-          {/* Arrows behind building */}
-          <g>{behindArrows().map(renderArrow)}</g>
+          {/* Load strips behind building */}
+          <g>{behindStrips().map(renderStrip)}</g>
 
           {/* Depth-sorted visible building faces */}
           <g>
@@ -362,7 +442,7 @@ export function IsometricView(props: IsometricViewProps) {
             ))}
           </g>
 
-          {/* Subtle dashed floor level outlines */}
+          {/* Floor level outlines */}
           <g pointer-events="none">
             {projectedLevels().map((lvl) => (
               <polygon
@@ -379,8 +459,8 @@ export function IsometricView(props: IsometricViewProps) {
             ))}
           </g>
 
-          {/* Arrows in front of building */}
-          <g>{frontArrows().map(renderArrow)}</g>
+          {/* Load strips in front of building */}
+          <g>{frontStrips().map(renderStrip)}</g>
 
           {/* Dimensions */}
           <g pointer-events="none">
@@ -395,15 +475,15 @@ export function IsometricView(props: IsometricViewProps) {
             <text
               x={dimensions().hMid.x}
               y={dimensions().hMid.y}
-              class="fill-slate-600 dark:fill-slate-300 font-mono text-[10.5px] font-medium"
+              class="fill-slate-600 dark:fill-slate-300 font-mono text-[10px] font-medium"
             >
-              h_eave={scene().eaveH.toFixed(0)}ft
+              h={scene().eaveH.toFixed(0)}ft
             </text>
             <text
               x={dimensions().lenPos.x}
               y={dimensions().lenPos.y + 6}
               text-anchor="middle"
-              class="fill-slate-600 dark:fill-slate-300 font-mono text-[10.5px] font-medium"
+              class="fill-slate-600 dark:fill-slate-300 font-mono text-[10px] font-medium"
             >
               L = {props.config.L} ft
             </text>
@@ -411,24 +491,105 @@ export function IsometricView(props: IsometricViewProps) {
               x={dimensions().widPos.x}
               y={dimensions().widPos.y + 4}
               text-anchor="middle"
-              class="fill-slate-600 dark:fill-slate-300 font-mono text-[10.5px] font-medium"
+              class="fill-slate-600 dark:fill-slate-300 font-mono text-[10px] font-medium"
             >
               B = {props.config.B} ft
             </text>
           </g>
 
+          {/* Right-side Story Shear & Applied Level Load (plf) Panel embedded in SVG */}
+          {shearRows().length > 0 && (
+            <g transform="translate(566, 16)">
+              <rect
+                width="198"
+                height={62 + shearRows().length * 32}
+                rx="8"
+                class="fill-white/95 dark:fill-slate-950/90 stroke-slate-300 dark:stroke-slate-700"
+                stroke-width="1"
+              />
+              <text
+                x="10"
+                y="18"
+                class="fill-slate-800 dark:fill-slate-100 font-mono text-[10px] font-bold uppercase"
+              >
+                LEVEL LOAD &amp; STORY SHEAR
+              </text>
+              <text x="10" y="31" class="fill-slate-400 font-mono text-[8.5px]">
+                w (applied) / V÷B (cumul. plf)
+              </text>
+              <line
+                x1="10"
+                y1="38"
+                x2="188"
+                y2="38"
+                class="stroke-slate-200 dark:stroke-slate-800"
+                stroke-width="1"
+              />
+              {[...shearRows()].reverse().map((row, idx) => {
+                const yBase = 52 + idx * 32;
+                const isHl = hoveredLevel() === row.level;
+                return (
+                  <g
+                    class="cursor-pointer"
+                    onPointerEnter={() => setHoveredLevel(row.level)}
+                    onPointerLeave={() => setHoveredLevel(null)}
+                  >
+                    {isHl && (
+                      <rect
+                        x="5"
+                        y={yBase - 11}
+                        width="188"
+                        height="29"
+                        rx="4"
+                        class="fill-sky-50 dark:fill-sky-950/60"
+                      />
+                    )}
+                    <text
+                      x="10"
+                      y={yBase}
+                      class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px] font-bold"
+                    >
+                      {row.label}
+                      {row.level === 1 ? ' (Base)' : ''}
+                    </text>
+                    {showWind() && (
+                      <text
+                        x="188"
+                        y={yBase}
+                        text-anchor="end"
+                        class="fill-amber-700 dark:fill-amber-300 font-mono text-[9px] font-semibold"
+                      >
+                        W: {row.windLineLoadPlf.toFixed(0)} / {row.windStoryShearPlf.toFixed(0)} plf
+                      </text>
+                    )}
+                    {showSeismic() && (
+                      <text
+                        x="188"
+                        y={yBase + (showWind() ? 12 : 0)}
+                        text-anchor="end"
+                        class="fill-violet-700 dark:fill-violet-300 font-mono text-[9px] font-semibold"
+                      >
+                        E: {row.seismicLineLoadPlf.toFixed(0)} / {row.seismicStoryShearPlf.toFixed(0)} plf
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
           {/* Mini North Compass (rotates with camera azimuth) */}
-          <g transform="translate(715, 44)" pointer-events="none">
+          <g transform="translate(36, 420)" pointer-events="none">
             <circle
-              r="20"
+              r="18"
               class="fill-white/90 dark:fill-slate-900/90 stroke-slate-300 dark:stroke-slate-700"
               stroke-width="1"
             />
             <line
               x1="0"
               y1="0"
-              x2={dimensions().northVec.x * 0.75}
-              y2={dimensions().northVec.y * 0.75}
+              x2={dimensions().northVec.x * 0.7}
+              y2={dimensions().northVec.y * 0.7}
               stroke="#0ea5e9"
               stroke-width="2"
               stroke-linecap="round"
@@ -437,7 +598,7 @@ export function IsometricView(props: IsometricViewProps) {
               x={dimensions().northVec.x * 0.98}
               y={dimensions().northVec.y * 0.98 + 3}
               text-anchor="middle"
-              class="fill-sky-600 dark:fill-sky-400 font-mono text-[9px] font-bold"
+              class="fill-sky-600 dark:fill-sky-400 font-mono text-[8.5px] font-bold"
             >
               N
             </text>
@@ -445,7 +606,7 @@ export function IsometricView(props: IsometricViewProps) {
 
           {/* Footer attribution */}
           <text
-            x="744"
+            x="764"
             y="448"
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"

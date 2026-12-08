@@ -1,3 +1,5 @@
+import { createMemo } from 'solid-js';
+import { computeStoryShears } from '../geometry/storyShear';
 import type { LateralAnalysisResult, LateralConfig } from '../workers/types';
 
 interface SummaryBarProps {
@@ -7,6 +9,7 @@ interface SummaryBarProps {
 }
 
 export function SummaryBar(props: SummaryBarProps) {
+  const shearRows = createMemo(() => (props.result ? computeStoryShears(props.result) : []));
   return (
     <div class="space-y-4">
       {props.calcError && (
@@ -144,45 +147,52 @@ export function SummaryBar(props: SummaryBarProps) {
                 <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-right">
                   <th class="py-2 px-3 text-left font-medium">Level</th>
                   <th class="py-2 px-3 font-medium">Elev (ft)</th>
-                  <th class="py-2 px-3 font-medium text-amber-600 dark:text-amber-400">Wind F (kips)</th>
+                  <th class="py-2 px-3 font-medium text-amber-600 dark:text-amber-400">Wind F (k)</th>
                   <th class="py-2 px-3 font-medium text-amber-600/80 dark:text-amber-400/80">Wind w (plf)</th>
-                  <th class="py-2 px-3 font-medium text-violet-600 dark:text-violet-400">Seismic F (kips)</th>
-                  <th class="py-2 px-3 font-medium text-violet-600/80 dark:text-violet-400/80">Seismic w (plf)</th>
+                  <th class="py-2 px-3 font-medium text-amber-700 dark:text-amber-300">Wind V÷B (plf)</th>
+                  <th class="py-2 px-3 font-medium text-violet-600 dark:text-violet-400">Seis. F (k)</th>
+                  <th class="py-2 px-3 font-medium text-violet-600/80 dark:text-violet-400/80">Seis. w (plf)</th>
+                  <th class="py-2 px-3 font-medium text-violet-700 dark:text-violet-300">Seis. V÷B (plf)</th>
                 </tr>
               </thead>
               <tbody>
-                {[...props.result.wind.levels].reverse().map((wLvl) => {
-                  const sLvl = props.result!.seismic.levels.find((s) => s.level === wLvl.level)!;
-                  return (
-                    <tr class="border-b border-slate-100 dark:border-slate-800/70 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td class="py-1.5 px-3 text-left font-semibold text-slate-800 dark:text-slate-200">
-                        {wLvl.label}
-                      </td>
-                      <td class="py-1.5 px-3 text-slate-500">{wLvl.elevation_ft.toFixed(1)}</td>
-                      <td class="py-1.5 px-3 font-semibold text-amber-700 dark:text-amber-300">
-                        {wLvl.force_kips.toFixed(2)}
-                      </td>
-                      <td class="py-1.5 px-3 text-slate-600 dark:text-slate-300">{wLvl.line_load_plf.toFixed(0)}</td>
-                      <td class="py-1.5 px-3 font-semibold text-violet-700 dark:text-violet-300">
-                        {sLvl.force_kips.toFixed(2)}
-                      </td>
-                      <td class="py-1.5 px-3 text-slate-600 dark:text-slate-300">{sLvl.line_load_plf.toFixed(0)}</td>
-                    </tr>
-                  );
-                })}
+                {[...shearRows()].reverse().map((row) => (
+                  <tr class="border-b border-slate-100 dark:border-slate-800/70 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td class="py-1.5 px-3 text-left font-semibold text-slate-800 dark:text-slate-200">
+                      {row.label}
+                    </td>
+                    <td class="py-1.5 px-3 text-slate-500">{row.elevationFt.toFixed(1)}</td>
+                    <td class="py-1.5 px-3 font-semibold text-amber-700 dark:text-amber-300">
+                      {row.windForceKips.toFixed(2)}
+                    </td>
+                    <td class="py-1.5 px-3 text-slate-600 dark:text-slate-300">{row.windLineLoadPlf.toFixed(0)}</td>
+                    <td class="py-1.5 px-3 font-semibold text-amber-600 dark:text-amber-400">
+                      {row.windStoryShearPlf.toFixed(0)}
+                    </td>
+                    <td class="py-1.5 px-3 font-semibold text-violet-700 dark:text-violet-300">
+                      {row.seismicForceKips.toFixed(2)}
+                    </td>
+                    <td class="py-1.5 px-3 text-slate-600 dark:text-slate-300">{row.seismicLineLoadPlf.toFixed(0)}</td>
+                    <td class="py-1.5 px-3 font-semibold text-violet-600 dark:text-violet-400">
+                      {row.seismicStoryShearPlf.toFixed(0)}
+                    </td>
+                  </tr>
+                ))}
                 <tr class="bg-slate-50 dark:bg-slate-950/70 font-bold text-right">
                   <td class="py-2 px-3 text-left text-slate-900 dark:text-white">Base Shear (ΣFᵢ)</td>
                   <td class="py-2 px-3 text-slate-400">0.0</td>
                   <td class="py-2 px-3 text-amber-600 dark:text-amber-400">
                     {props.result.wind.base_shear_kips.toFixed(2)}
                   </td>
-                  <td class="py-2 px-3 text-slate-600 dark:text-slate-300">
+                  <td class="py-2 px-3 text-slate-400">—</td>
+                  <td class="py-2 px-3 text-amber-600 dark:text-amber-400">
                     {props.result.wind.base_shear_plf.toFixed(0)}
                   </td>
                   <td class="py-2 px-3 text-violet-600 dark:text-violet-400">
                     {props.result.seismic.base_shear_kips.toFixed(2)}
                   </td>
-                  <td class="py-2 px-3 text-slate-600 dark:text-slate-300">
+                  <td class="py-2 px-3 text-slate-400">—</td>
+                  <td class="py-2 px-3 text-violet-600 dark:text-violet-400">
                     {props.result.seismic.base_shear_plf.toFixed(0)}
                   </td>
                 </tr>

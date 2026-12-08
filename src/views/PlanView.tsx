@@ -1,4 +1,5 @@
 import { createMemo } from 'solid-js';
+import { computeStoryShears } from '../geometry/storyShear';
 import type { LateralAnalysisResult, LateralConfig } from '../workers/types';
 
 interface PlanViewProps {
@@ -8,35 +9,36 @@ interface PlanViewProps {
   aeclibVersion: string;
 }
 
+interface PlanStripGeom {
+  kind: 'wind' | 'seismic';
+  plf: number;
+  kips: number;
+  rect: { x: number; y: number; width: number; height: number };
+  outerEdge: { x1: number; y1: number; x2: number; y2: number };
+  ticks: { x1: number; y1: number; x2: number; y2: number }[];
+  labelPos: { x: number; y: number; anchor: 'start' | 'middle' | 'end' };
+}
+
 export function PlanView(props: PlanViewProps) {
   const showWind = () => props.config.mode === 'wind' || props.config.mode === 'both';
   const showSeismic = () => props.config.mode === 'seismic' || props.config.mode === 'both';
 
-  // Active level (or Total Base Shear across all levels)
-  const activeSlice = createMemo(() => {
+  // Plan View always inspects a single selected level (defaults to Roof when lvl === 'all')
+  const selectedLevelNum = createMemo(() => {
+    const n = props.config.stories;
+    if (props.config.lvl === 'all') return n;
+    return Math.max(1, Math.min(n, props.config.lvl));
+  });
+
+  const activeRow = createMemo(() => {
     const res = props.result;
     if (!res) return null;
-    if (props.config.lvl === 'all') {
-      return {
-        label: 'All Levels (Total Base Shear)',
-        windKips: res.wind.base_shear_kips,
-        windPlf: res.wind.base_shear_plf,
-        seismicKips: res.seismic.base_shear_kips,
-        seismicPlf: res.seismic.base_shear_plf,
-        windwardPsf: res.wind.surface_pressures.windward_at_eave_psf,
-        leewardPsf: res.wind.surface_pressures.leeward_psf,
-        sidePsf: res.wind.surface_pressures.side_psf,
-      };
-    }
-    const wLvl = res.wind.levels.find((l) => l.level === props.config.lvl) ?? res.wind.levels[res.wind.levels.length - 1];
-    const sLvl =
-      res.seismic.levels.find((l) => l.level === props.config.lvl) ?? res.seismic.levels[res.seismic.levels.length - 1];
+    const rows = computeStoryShears(res);
+    const lvlNum = selectedLevelNum();
+    const row = rows.find((r) => r.level === lvlNum) ?? rows[rows.length - 1];
+    const wLvl = res.wind.levels.find((l) => l.level === row.level) ?? res.wind.levels[res.wind.levels.length - 1];
     return {
-      label: `${wLvl.label} (${wLvl.elevation_ft.toFixed(1)} ft)`,
-      windKips: wLvl.force_kips,
-      windPlf: wLvl.line_load_plf,
-      seismicKips: sLvl.force_kips,
-      seismicPlf: sLvl.line_load_plf,
+      ...row,
       windwardPsf: wLvl.windward_psf,
       leewardPsf: wLvl.leeward_psf,
       sidePsf: res.wind.surface_pressures.side_psf,
@@ -46,13 +48,13 @@ export function PlanView(props: PlanViewProps) {
   // Fit L (X) x B (Y) centered in SVG (760 x 460)
   const geom = createMemo(() => {
     const { L, B } = props.config;
-    const maxW = 360;
-    const maxH = 220;
+    const maxW = 340;
+    const maxH = 210;
     const pxPerFt = Math.min(maxW / L, maxH / B);
-    const rectW = Math.max(100, L * pxPerFt);
-    const rectH = Math.max(76, B * pxPerFt);
-    const cx = 380;
-    const cy = 228;
+    const rectW = Math.max(110, L * pxPerFt);
+    const rectH = Math.max(80, B * pxPerFt);
+    const cx = 395;
+    const cy = 238;
     const x0 = cx - rectW / 2;
     const x1 = cx + rectW / 2;
     const y0 = cy - rectH / 2;
@@ -60,55 +62,131 @@ export function PlanView(props: PlanViewProps) {
     return { pxPerFt, rectW, rectH, cx, cy, x0, x1, y0, y1 };
   });
 
-  // Across-width distributed lateral load arrows (uniform line load across B_perp)
-  const acrossWidthArrows = createMemo(() => {
+  // Continuous applied level line-load strips with faint interval arrows (selected level ONLY)
+  const loadStrips = createMemo<PlanStripGeom[]>(() => {
     const g = geom();
-    const slice = activeSlice();
-    if (!slice) return { wind: [], seismic: [] };
+    const row = activeRow();
+    if (!row) return [];
 
     const { wdir } = props.config;
-    const maxPlf = Math.max(1, slice.windPlf, slice.seismicPlf);
-    const maxLen = 68;
-    const windLen = Math.max(20, (slice.windPlf / maxPlf) * maxLen);
-    const seismicLen = Math.max(20, (slice.seismicPlf / maxPlf) * maxLen);
+    const maxPlf = Math.max(
+      1,
+      showWind() ? row.windLineLoadPlf : 0,
+      showSeismic() ? row.seismicLineLoadPlf : 0,
+    );
+    const maxStripPx = 68;
+    const gapPx = 10;
 
     const isHorizontal = wdir === 0 || wdir === 180;
-    const stations = isHorizontal
-      ? Math.max(4, Math.min(8, Math.round(g.rectH / 28)))
-      : Math.max(5, Math.min(10, Math.round(g.rectW / 38)));
+    const spanPx = isHorizontal ? g.rectH : g.rectW;
+    const intervalCount = Math.max(5, Math.min(11, Math.round(spanPx / 28)));
 
-    const build = (len: number, offsetPx: number) => {
-      const arrows: { x1: number; y1: number; x2: number; y2: number }[] = [];
-      for (let i = 0; i < stations; i++) {
-        const t = stations === 1 ? 0.5 : i / (stations - 1);
-        if (wdir === 0) {
-          // Left (-X) -> Right (+X)
-          const y = g.y0 + 10 + t * (g.rectH - 20) + offsetPx;
-          arrows.push({ x1: g.x0 - 12 - len, y1: y, x2: g.x0 - 10, y2: y });
-        } else if (wdir === 180) {
-          // Right (+X) -> Left (-X)
-          const y = g.y0 + 10 + t * (g.rectH - 20) + offsetPx;
-          arrows.push({ x1: g.x1 + 12 + len, y1: y, x2: g.x1 + 10, y2: y });
-        } else if (wdir === 90) {
-          // Bottom (-Y, South) -> Top (+Y, North) in plan (SVG Y down, so North = top!)
-          const x = g.x0 + 12 + t * (g.rectW - 24) + offsetPx;
-          arrows.push({ x1: x, y1: g.y1 + 12 + len, x2: x, y2: g.y1 + 10 });
-        } else {
-          // Top (+Y, North) -> Bottom (-Y, South)
-          const x = g.x0 + 12 + t * (g.rectW - 24) + offsetPx;
-          arrows.push({ x1: x, y1: g.y0 - 12 - len, x2: x, y2: g.y0 - 10 });
+    const buildStrip = (kind: 'wind' | 'seismic', plf: number, kips: number): PlanStripGeom => {
+      const depth = Math.max(20, (plf / maxPlf) * maxStripPx);
+      const ticks: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
+      if (wdir === 0) {
+        // Left (-X) -> Right (+X)
+        const xIn = g.x0 - gapPx;
+        const xOut = xIn - depth;
+        for (let i = 0; i < intervalCount; i++) {
+          const t = (i + 0.5) / intervalCount;
+          const y = g.y0 + t * g.rectH;
+          ticks.push({ x1: xOut + 2, y1: y, x2: xIn - 2, y2: y });
         }
+        return {
+          kind,
+          plf,
+          kips,
+          rect: { x: xOut, y: g.y0, width: depth, height: g.rectH },
+          outerEdge: { x1: xOut, y1: g.y0, x2: xOut, y2: g.y1 },
+          ticks,
+          labelPos: {
+            x: xOut - 8,
+            y: g.cy + (kind === 'wind' ? -8 : 10),
+            anchor: 'end',
+          },
+        };
       }
-      return arrows;
+
+      if (wdir === 180) {
+        // Right (+X) -> Left (-X)
+        const xIn = g.x1 + gapPx;
+        const xOut = xIn + depth;
+        for (let i = 0; i < intervalCount; i++) {
+          const t = (i + 0.5) / intervalCount;
+          const y = g.y0 + t * g.rectH;
+          ticks.push({ x1: xOut - 2, y1: y, x2: xIn + 2, y2: y });
+        }
+        return {
+          kind,
+          plf,
+          kips,
+          rect: { x: xIn, y: g.y0, width: depth, height: g.rectH },
+          outerEdge: { x1: xOut, y1: g.y0, x2: xOut, y2: g.y1 },
+          ticks,
+          labelPos: {
+            x: xOut + 8,
+            y: g.cy + (kind === 'wind' ? -8 : 10),
+            anchor: 'start',
+          },
+        };
+      }
+
+      if (wdir === 90) {
+        // Bottom (-Y, South) -> Top (+Y, North)
+        const yIn = g.y1 + gapPx;
+        const yOut = yIn + depth;
+        for (let i = 0; i < intervalCount; i++) {
+          const t = (i + 0.5) / intervalCount;
+          const x = g.x0 + t * g.rectW;
+          ticks.push({ x1: x, y1: yOut - 2, x2: x, y2: yIn + 2 });
+        }
+        return {
+          kind,
+          plf,
+          kips,
+          rect: { x: g.x0, y: yIn, width: g.rectW, height: depth },
+          outerEdge: { x1: g.x0, y1: yOut, x2: g.x1, y2: yOut },
+          ticks,
+          labelPos: {
+            x: g.cx + (kind === 'wind' ? -60 : 60),
+            y: yOut + 15,
+            anchor: 'middle',
+          },
+        };
+      }
+
+      // 270: Top (+Y, North) -> Bottom (-Y, South)
+      const yIn = g.y0 - gapPx;
+      const yOut = yIn - depth;
+      for (let i = 0; i < intervalCount; i++) {
+        const t = (i + 0.5) / intervalCount;
+        const x = g.x0 + t * g.rectW;
+        ticks.push({ x1: x, y1: yOut + 2, x2: x, y2: yIn - 2 });
+      }
+      return {
+        kind,
+        plf,
+        kips,
+        rect: { x: g.x0, y: yOut, width: g.rectW, height: depth },
+        outerEdge: { x1: g.x0, y1: yOut, x2: g.x1, y2: yOut },
+        ticks,
+        labelPos: {
+          x: g.cx + (kind === 'wind' ? -60 : 60),
+          y: yOut - 7,
+          anchor: 'middle',
+        },
+      };
     };
 
-    const both = showWind() && showSeismic();
-    return {
-      wind: showWind() ? build(windLen, both ? -3 : 0) : [],
-      seismic: showSeismic() ? build(seismicLen, both ? 3 : 0) : [],
-      windLen,
-      seismicLen,
-    };
+    const items: PlanStripGeom[] = [];
+    if (showWind()) items.push(buildStrip('wind', row.windLineLoadPlf, row.windForceKips));
+    if (showSeismic()) items.push(buildStrip('seismic', row.seismicLineLoadPlf, row.seismicForceKips));
+
+    // Draw wider strip first so narrower strip remains crisp on top
+    items.sort((a, b) => b.plf - a.plf);
+    return items;
   });
 
   // Hip roof valley points in plan
@@ -122,28 +200,28 @@ export function PlanView(props: PlanViewProps) {
     };
   });
 
+  // Concrete single-level options only (Roof down to Level 1)
   const levelOptions = createMemo(() => {
-    const opts: { value: number | 'all'; label: string }[] = [{ value: 'all', label: 'All Levels (Base Shear)' }];
+    const opts: { value: number; label: string }[] = [];
     const n = props.config.stories;
     for (let i = n; i >= 1; i--) {
-      opts.push({ value: i, label: i === n ? `Roof (L${i})` : `Level ${i}` });
+      opts.push({ value: i, label: i === n ? `Roof (Level ${i})` : `Level ${i}` });
     }
     return opts;
   });
 
   return (
     <div class="relative w-full flex flex-col bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
-      {/* Toolbar with Level Selector */}
+      {/* Toolbar with Single-Level Selector */}
       <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-xs">
         <div class="flex items-center gap-2">
-          <label class="font-mono text-[11px] text-slate-500">Plan Slice:</label>
+          <label class="font-mono text-[11px] text-slate-500">Selected Level:</label>
           <select
-            value={String(props.config.lvl)}
+            value={String(selectedLevelNum())}
             onChange={(e) => {
-              const raw = e.currentTarget.value;
-              props.onPatch({ lvl: raw === 'all' ? 'all' : Number(raw) });
+              props.onPatch({ lvl: Number(e.currentTarget.value) });
             }}
-            class="px-2 py-0.5 rounded-md text-xs font-mono bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+            class="px-2 py-0.5 rounded-md text-xs font-mono font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
           >
             {levelOptions().map((opt) => (
               <option value={String(opt.value)}>{opt.label}</option>
@@ -152,11 +230,10 @@ export function PlanView(props: PlanViewProps) {
         </div>
 
         <div class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-          Loaded Width B⊥ ={' '}
+          Applied level load across width B⊥ ={' '}
           <strong class="text-slate-800 dark:text-slate-200">
             {props.config.wdir === 90 || props.config.wdir === 270 ? props.config.L : props.config.B} ft
-          </strong>{' '}
-          (Uniform across width • No diaphragm/wall distribution)
+          </strong>
         </div>
       </div>
 
@@ -166,30 +243,30 @@ export function PlanView(props: PlanViewProps) {
           viewBox="0 0 760 460"
           class="w-full h-full max-h-[500px] select-none"
           role="img"
-          aria-label="2D Plan view of lateral wind and seismic loads distributed across building width"
+          aria-label="2D Plan view of applied level lateral load strip across building width with story shear readout"
         >
           <defs>
             <marker
-              id="plan-wind-arrow"
+              id="plan-wind-tick"
               viewBox="0 0 10 10"
               refX="8"
               refY="5"
-              markerWidth="6"
-              markerHeight="6"
+              markerWidth="4.8"
+              markerHeight="4.8"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#f59e0b" />
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#d97706" fill-opacity="0.7" />
             </marker>
             <marker
-              id="plan-seismic-arrow"
+              id="plan-seismic-tick"
               viewBox="0 0 10 10"
               refX="8"
               refY="5"
-              markerWidth="6"
-              markerHeight="6"
+              markerWidth="4.8"
+              markerHeight="4.8"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#8b5cf6" />
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#7c3aed" fill-opacity="0.7" />
             </marker>
             <pattern id="plan-grid" width="24" height="24" patternUnits="userSpaceOnUse">
               <path
@@ -205,39 +282,35 @@ export function PlanView(props: PlanViewProps) {
           <rect width="760" height="460" fill="url(#plan-grid)" class="text-slate-900 dark:text-slate-100" />
 
           {/* Perimeter Wind Pressure Bars (when Wind active) */}
-          {showWind() && activeSlice() && (
-            <g opacity="0.85">
-              {/* Top face (+Y North) */}
+          {showWind() && activeRow() && (
+            <g opacity="0.8">
               <rect
                 x={geom().x0}
-                y={geom().y0 - 8}
+                y={geom().y0 - 7}
                 width={geom().rectW}
-                height="8"
-                fill={props.config.wdir === 270 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.35)'}
+                height="7"
+                fill={props.config.wdir === 270 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
               />
-              {/* Bottom face (-Y South) */}
               <rect
                 x={geom().x0}
                 y={geom().y1}
                 width={geom().rectW}
-                height="8"
-                fill={props.config.wdir === 90 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.35)'}
+                height="7"
+                fill={props.config.wdir === 90 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
               />
-              {/* Left face (-X West) */}
               <rect
-                x={geom().x0 - 8}
+                x={geom().x0 - 7}
                 y={geom().y0}
-                width="8"
+                width="7"
                 height={geom().rectH}
-                fill={props.config.wdir === 0 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.35)'}
+                fill={props.config.wdir === 0 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
               />
-              {/* Right face (+X East) */}
               <rect
                 x={geom().x1}
                 y={geom().y0}
-                width="8"
+                width="7"
                 height={geom().rectH}
-                fill={props.config.wdir === 180 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.35)'}
+                fill={props.config.wdir === 180 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
               />
             </g>
           )}
@@ -296,40 +369,62 @@ export function PlanView(props: PlanViewProps) {
             </text>
           )}
 
-          {/* Across-Width Wind Arrows */}
+          {/* Continuous Applied Level Line-Load Strips with Faint Interval Arrows */}
           <g>
-            {acrossWidthArrows().wind.map((a) => (
-              <line
-                x1={a.x1}
-                y1={a.y1}
-                x2={a.x2}
-                y2={a.y2}
-                stroke="#f59e0b"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                marker-end="url(#plan-wind-arrow)"
-              />
-            ))}
+            {loadStrips().map((strip) => {
+              const isWind = strip.kind === 'wind';
+              const stroke = isWind ? '#d97706' : '#7c3aed';
+              const fill = isWind ? 'rgba(245, 158, 11, 0.19)' : 'rgba(139, 92, 246, 0.17)';
+              return (
+                <g>
+                  <rect
+                    x={strip.rect.x}
+                    y={strip.rect.y}
+                    width={strip.rect.width}
+                    height={strip.rect.height}
+                    fill={fill}
+                    stroke={stroke}
+                    stroke-opacity="0.45"
+                    stroke-width="0.9"
+                  />
+                  <line
+                    x1={strip.outerEdge.x1}
+                    y1={strip.outerEdge.y1}
+                    x2={strip.outerEdge.x2}
+                    y2={strip.outerEdge.y2}
+                    stroke={stroke}
+                    stroke-width="2"
+                    stroke-dasharray={isWind ? undefined : '6 3'}
+                  />
+                  {strip.ticks.map((tk) => (
+                    <line
+                      x1={tk.x1}
+                      y1={tk.y1}
+                      x2={tk.x2}
+                      y2={tk.y2}
+                      stroke={stroke}
+                      stroke-opacity="0.45"
+                      stroke-width="1.2"
+                      stroke-linecap="round"
+                      marker-end={isWind ? 'url(#plan-wind-tick)' : 'url(#plan-seismic-tick)'}
+                    />
+                  ))}
+                  <text
+                    x={strip.labelPos.x}
+                    y={strip.labelPos.y}
+                    text-anchor={strip.labelPos.anchor}
+                    class={`font-mono text-[10.5px] font-bold ${
+                      isWind ? 'fill-amber-700 dark:fill-amber-300' : 'fill-violet-700 dark:fill-violet-300'
+                    }`}
+                  >
+                    {isWind ? 'w_w' : 'w_s'} = {strip.plf.toFixed(0)} plf
+                  </text>
+                </g>
+              );
+            })}
           </g>
 
-          {/* Across-Width Seismic Arrows */}
-          <g>
-            {acrossWidthArrows().seismic.map((a) => (
-              <line
-                x1={a.x1}
-                y1={a.y1}
-                x2={a.x2}
-                y2={a.y2}
-                stroke="#8b5cf6"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                stroke-dasharray="4 2"
-                marker-end="url(#plan-seismic-arrow)"
-              />
-            ))}
-          </g>
-
-          {/* Footprint Dimension Callouts inside / adjacent */}
+          {/* Footprint Dimension Callouts */}
           <text
             x={geom().cx}
             y={geom().y0 + 18}
@@ -348,41 +443,47 @@ export function PlanView(props: PlanViewProps) {
             B = {props.config.B} ft (N–S)
           </text>
 
-          {/* Top-left Active Slice Readout Card */}
-          {activeSlice() && (
-            <g transform="translate(18, 16)">
+          {/* Top-left Readout Card: Applied Level Line Load + Cumulative Story Shear Below */}
+          {activeRow() && (
+            <g transform="translate(16, 14)">
               <rect
-                width="260"
-                height={showWind() && showSeismic() ? 88 : 66}
+                width="290"
+                height={showWind() && showSeismic() ? 102 : 76}
                 rx="7"
                 class="fill-white/95 dark:fill-slate-950/90 stroke-slate-300 dark:stroke-slate-700"
                 stroke-width="1"
               />
-              <text x="10" y="18" class="fill-slate-700 dark:fill-slate-200 font-mono text-[10px] font-bold uppercase">
-                {activeSlice()!.label}
+              <text x="10" y="18" class="fill-slate-800 dark:fill-slate-100 font-mono text-[10px] font-bold uppercase">
+                {activeRow()!.label} ({activeRow()!.elevationFt.toFixed(1)} ft)
               </text>
+              <text x="10" y="31" class="fill-slate-400 font-mono text-[8.5px]">
+                Strip = applied w (plf) • Story {activeRow()!.level} shear below = V÷B (plf)
+              </text>
+
               {showWind() && (
-                <text x="10" y="38" class="fill-amber-600 dark:fill-amber-400 font-mono text-[11px] font-semibold">
-                  Wind: {activeSlice()!.windPlf.toFixed(0)} plf ({activeSlice()!.windKips.toFixed(2)} kips)
+                <text x="10" y="50" class="fill-amber-700 dark:fill-amber-300 font-mono text-[10px] font-semibold">
+                  Wind: w = {activeRow()!.windLineLoadPlf.toFixed(0)} plf | Shear ={' '}
+                  {activeRow()!.windStoryShearPlf.toFixed(0)} plf ({activeRow()!.windStoryShearKips.toFixed(1)} k)
                 </text>
               )}
               {showSeismic() && (
                 <text
                   x="10"
-                  y={showWind() ? '56' : '38'}
-                  class="fill-violet-600 dark:fill-violet-400 font-mono text-[11px] font-semibold"
+                  y={showWind() ? '68' : '50'}
+                  class="fill-violet-700 dark:fill-violet-300 font-mono text-[10px] font-semibold"
                 >
-                  Seismic: {activeSlice()!.seismicPlf.toFixed(0)} plf ({activeSlice()!.seismicKips.toFixed(2)} kips)
+                  Seismic: w = {activeRow()!.seismicLineLoadPlf.toFixed(0)} plf | Shear ={' '}
+                  {activeRow()!.seismicStoryShearPlf.toFixed(0)} plf ({activeRow()!.seismicStoryShearKips.toFixed(1)} k)
                 </text>
               )}
               {showWind() && (
                 <text
                   x="10"
-                  y={showSeismic() ? '74' : '55'}
-                  class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]"
+                  y={showSeismic() ? '88' : '67'}
+                  class="fill-slate-500 dark:fill-slate-400 font-mono text-[9px]"
                 >
-                  Walls: +{activeSlice()!.windwardPsf.toFixed(1)} / {activeSlice()!.leewardPsf.toFixed(1)} / side{' '}
-                  {activeSlice()!.sidePsf.toFixed(1)} psf
+                  Wall pressures: +{activeRow()!.windwardPsf.toFixed(1)} / {activeRow()!.leewardPsf.toFixed(1)} / side{' '}
+                  {activeRow()!.sidePsf.toFixed(1)} psf
                 </text>
               )}
             </g>

@@ -1,5 +1,6 @@
 import type { LateralAnalysisResult, LateralConfig, WindDirectionDeg } from '../workers/types';
 import { computeFaceNormal, dot3, getCameraBasis, type Vec3 } from './projection';
+import { computeStoryShears } from './storyShear';
 
 export type FaceRole =
   | 'windward'
@@ -28,7 +29,12 @@ export interface LevelOutline {
   vertices: Vec3[];
 }
 
-export interface LoadArrow3D {
+export interface StripArrowTick {
+  tail: Vec3;
+  tip: Vec3;
+}
+
+export interface LoadStrip3D {
   id: string;
   kind: 'wind' | 'seismic';
   level: number;
@@ -36,8 +42,16 @@ export interface LoadArrow3D {
   elevationFt: number;
   forceKips: number;
   lineLoadPlf: number;
-  tail: Vec3;
-  tip: Vec3;
+  storyShearKips: number;
+  storyShearPlf: number;
+  /** 4 corners of horizontal load ribbon: [innerA, innerB, outerB, outerA] */
+  polygon: [Vec3, Vec3, Vec3, Vec3];
+  /** Outer load envelope edge [outerA, outerB] */
+  outerEdge: [Vec3, Vec3];
+  /** Faint evenly-spaced internal arrows running from outer edge toward building face */
+  ticks: StripArrowTick[];
+  /** Midpoint along outer edge for inline plf label */
+  labelAnchor: Vec3;
 }
 
 export interface BuildingSceneData {
@@ -46,7 +60,7 @@ export interface BuildingSceneData {
   totalH: number;
   faces: MeshFace[];
   levels: LevelOutline[];
-  arrows: LoadArrow3D[];
+  strips: LoadStrip3D[];
 }
 
 function getWallRole(faceSide: '-X' | '+X' | '-Y' | '+Y', wdir: WindDirectionDeg): FaceRole {
@@ -451,71 +465,123 @@ export function buildBuildingScene(
     ],
   }));
 
-  // 3D lateral force arrow arrays distributed across levels and across loaded building width
-  const arrows: LoadArrow3D[] = [];
+  // 3D continuous distributed load strips with faint evenly-spaced interval arrows
+  const strips: LoadStrip3D[] = [];
   if (result) {
+    const shearRows = computeStoryShears(result);
     const showWind = config.mode === 'wind' || config.mode === 'both';
     const showSeismic = config.mode === 'seismic' || config.mode === 'both';
     const isAlongY = wdir === 90 || wdir === 270;
     const widthSpan = isAlongY ? L : B;
-    const stations = Math.max(3, Math.min(7, Math.round(widthSpan / 15)));
+    // Regular interval (~9-10 ft) along loaded building width
+    const intervalCount = Math.max(4, Math.min(12, Math.round(widthSpan / 9.5)));
+
     const maxPlf = Math.max(
       1,
-      ...result.wind.levels.map((l) => l.line_load_plf),
-      ...result.seismic.levels.map((l) => l.line_load_plf),
+      ...shearRows.map((r) => r.windLineLoadPlf),
+      ...shearRows.map((r) => r.seismicLineLoadPlf),
     );
-    const maxArrowFt = Math.max(12, Math.min(32, Math.max(L, B) * 0.35));
+    const maxStripDepthFt = Math.max(11, Math.min(28, Math.max(L, B) * 0.34));
+    const gapFt = 1.0;
 
-    const pushSet = (
+    const pushStrip = (
       kind: 'wind' | 'seismic',
-      lvls: { level: number; label: string; elevation_ft: number; force_kips: number; line_load_plf: number }[],
       zOffset: number,
     ) => {
-      for (const lvl of lvls) {
-        const len = Math.max(5, (lvl.line_load_plf / maxPlf) * maxArrowFt);
-        const z = lvl.elevation_ft + zOffset;
-        for (let s = 0; s < stations; s++) {
-          const t = stations === 1 ? 0.5 : s / (stations - 1);
-          let tip: Vec3;
-          let tail: Vec3;
-          if (wdir === 0) {
-            const y = -hy + 3 + t * Math.max(2, B - 6);
-            tip = { x: -hx - 1.5, y, z };
-            tail = { x: tip.x - len, y, z };
-          } else if (wdir === 180) {
-            const y = -hy + 3 + t * Math.max(2, B - 6);
-            tip = { x: hx + 1.5, y, z };
-            tail = { x: tip.x + len, y, z };
-          } else if (wdir === 90) {
-            const x = -hx + 3 + t * Math.max(2, L - 6);
-            tip = { x, y: -hy - 1.5, z };
-            tail = { x, y: tip.y - len, z };
-          } else {
-            const x = -hx + 3 + t * Math.max(2, L - 6);
-            tip = { x, y: hy + 1.5, z };
-            tail = { x, y: tip.y + len, z };
-          }
+      for (const row of shearRows) {
+        const plf = kind === 'wind' ? row.windLineLoadPlf : row.seismicLineLoadPlf;
+        const forceKips = kind === 'wind' ? row.windForceKips : row.seismicForceKips;
+        const storyShearKips = kind === 'wind' ? row.windStoryShearKips : row.seismicStoryShearKips;
+        const storyShearPlf = kind === 'wind' ? row.windStoryShearPlf : row.seismicStoryShearPlf;
 
-          arrows.push({
-            id: `${kind}-L${lvl.level}-S${s}`,
-            kind,
-            level: lvl.level,
-            label: lvl.label,
-            elevationFt: lvl.elevation_ft,
-            forceKips: lvl.force_kips,
-            lineLoadPlf: lvl.line_load_plf,
-            tail,
-            tip,
-          });
+        const depth = Math.max(4.5, (plf / maxPlf) * maxStripDepthFt);
+        const z = row.elevationFt + zOffset;
+
+        let innerA: Vec3;
+        let innerB: Vec3;
+        let outerA: Vec3;
+        let outerB: Vec3;
+        const ticks: StripArrowTick[] = [];
+
+        if (wdir === 0) {
+          const xIn = -hx - gapFt;
+          const xOut = xIn - depth;
+          innerA = { x: xIn, y: -hy, z };
+          innerB = { x: xIn, y: hy, z };
+          outerA = { x: xOut, y: -hy, z };
+          outerB = { x: xOut, y: hy, z };
+          for (let s = 0; s < intervalCount; s++) {
+            const t = (s + 0.5) / intervalCount;
+            const y = -hy + t * B;
+            ticks.push({ tail: { x: xOut + 0.5, y, z }, tip: { x: xIn - 0.6, y, z } });
+          }
+        } else if (wdir === 180) {
+          const xIn = hx + gapFt;
+          const xOut = xIn + depth;
+          innerA = { x: xIn, y: -hy, z };
+          innerB = { x: xIn, y: hy, z };
+          outerA = { x: xOut, y: -hy, z };
+          outerB = { x: xOut, y: hy, z };
+          for (let s = 0; s < intervalCount; s++) {
+            const t = (s + 0.5) / intervalCount;
+            const y = -hy + t * B;
+            ticks.push({ tail: { x: xOut - 0.5, y, z }, tip: { x: xIn + 0.6, y, z } });
+          }
+        } else if (wdir === 90) {
+          const yIn = -hy - gapFt;
+          const yOut = yIn - depth;
+          innerA = { x: -hx, y: yIn, z };
+          innerB = { x: hx, y: yIn, z };
+          outerA = { x: -hx, y: yOut, z };
+          outerB = { x: hx, y: yOut, z };
+          for (let s = 0; s < intervalCount; s++) {
+            const t = (s + 0.5) / intervalCount;
+            const x = -hx + t * L;
+            ticks.push({ tail: { x, y: yOut + 0.5, z }, tip: { x, y: yIn - 0.6, z } });
+          }
+        } else {
+          const yIn = hy + gapFt;
+          const yOut = yIn + depth;
+          innerA = { x: -hx, y: yIn, z };
+          innerB = { x: hx, y: yIn, z };
+          outerA = { x: -hx, y: yOut, z };
+          outerB = { x: hx, y: yOut, z };
+          for (let s = 0; s < intervalCount; s++) {
+            const t = (s + 0.5) / intervalCount;
+            const x = -hx + t * L;
+            ticks.push({ tail: { x, y: yOut - 0.5, z }, tip: { x, y: yIn + 0.6, z } });
+          }
         }
+
+        const labelAnchor: Vec3 = {
+          x: 0.5 * (outerA.x + outerB.x),
+          y: 0.5 * (outerA.y + outerB.y),
+          z,
+        };
+
+        strips.push({
+          id: `${kind}-strip-L${row.level}`,
+          kind,
+          level: row.level,
+          label: row.label,
+          elevationFt: row.elevationFt,
+          forceKips,
+          lineLoadPlf: plf,
+          storyShearKips,
+          storyShearPlf,
+          polygon: [innerA, innerB, outerB, outerA],
+          outerEdge: [outerA, outerB],
+          ticks,
+          labelAnchor,
+        });
       }
     };
 
-    if (showWind) pushSet('wind', result.wind.levels, showSeismic ? 0.85 : 0);
-    if (showSeismic) pushSet('seismic', result.seismic.levels, showWind ? -0.85 : 0);
+    if (showWind) pushStrip('wind', showSeismic ? 0.65 : 0);
+    if (showSeismic) pushStrip('seismic', showWind ? -0.65 : 0);
   }
 
-  return { eaveH, roofRise, totalH, faces, levels, arrows };
+  return { eaveH, roofRise, totalH, faces, levels, strips };
 }
 
 export function isFaceFrontFacing(face: MeshFace, azimuthDeg: number, elevationDeg: number): boolean {
