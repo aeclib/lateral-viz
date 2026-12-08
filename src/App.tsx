@@ -1,12 +1,14 @@
 import { createSignal, createTrackedEffect, onCleanup } from 'solid-js';
 import { AeclibClient } from './workers/aeclibClient';
-import type { EngineInfo, LateralAnalysisResult, LateralConfig } from './workers/types';
+import type { EngineInfo, LateralAnalysisResult, LateralConfig, ViewMode } from './workers/types';
 import { DEFAULT_CONFIG } from './state/schema';
 import { decodeQueryToConfig, encodeConfigToQuery } from './state/urlSync';
 import { TopBar } from './components/TopBar';
 import { ControlPanel } from './components/ControlPanel';
 import { SummaryBar } from './components/SummaryBar';
-import { PocLateralSvg } from './components/PocLateralSvg';
+import { IsometricView } from './views/IsometricView';
+import { ElevationView } from './views/ElevationView';
+import { PlanView } from './views/PlanView';
 
 export default function App() {
   const initialParsed = decodeQueryToConfig(window.location.search);
@@ -100,6 +102,8 @@ export default function App() {
       });
   });
 
+  const aeclibVer = () => engineInfo()?.aeclibVersion ?? '';
+
   return (
     <div class="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       <TopBar
@@ -134,12 +138,48 @@ export default function App() {
         </div>
 
         <section class="lg:col-span-8 xl:col-span-9 space-y-4">
-          <PocLateralSvg
-            config={config()}
-            result={result()}
-            engineReady={engineStage() === 'ready'}
-            aeclibVersion={engineInfo()?.aeclibVersion ?? ''}
-          />
+          {/* Synchronized View Switcher */}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex items-center p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+              {(
+                [
+                  ['iso', 'Isometric (2.5D)'],
+                  ['elev', '2D Elevation'],
+                  ['plan', '2D Plan'],
+                ] as [ViewMode, string][]
+              ).map(([id, label]) => (
+                <button
+                  type="button"
+                  onClick={() => patchConfig({ view: id })}
+                  class={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    config().view === id
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {config().title && (
+              <div class="text-xs font-mono font-semibold text-slate-600 dark:text-slate-300 truncate max-w-md">
+                {config().title}
+              </div>
+            )}
+          </div>
+
+          {/* Active Reactive SVG View */}
+          {config().view === 'iso' && (
+            <IsometricView config={config()} result={result()} aeclibVersion={aeclibVer()} />
+          )}
+          {config().view === 'elev' && (
+            <ElevationView config={config()} result={result()} aeclibVersion={aeclibVer()} />
+          )}
+          {config().view === 'plan' && (
+            <PlanView config={config()} result={result()} onPatch={patchConfig} aeclibVersion={aeclibVer()} />
+          )}
+
           <SummaryBar config={config()} result={result()} calcError={calcError()} />
         </section>
       </main>
