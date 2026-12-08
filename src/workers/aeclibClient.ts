@@ -1,7 +1,7 @@
 import type {
   EngineInfo,
-  WindPocInput,
-  WindPocResult,
+  LateralAnalysisResult,
+  LateralConfig,
   WorkerRequest,
   WorkerResponse,
 } from './types';
@@ -48,7 +48,7 @@ export class AeclibClient {
         entry.reject(new Error(msg.error));
       } else if (msg.type === 'init_ok') {
         entry.resolve(msg.info);
-      } else if (msg.type === 'eval_wind_poc_ok') {
+      } else if (msg.type === 'eval_lateral_ok') {
         entry.resolve(msg.result);
       }
     };
@@ -91,10 +91,10 @@ export class AeclibClient {
     return this.initPromise;
   }
 
-  async evalWindPoc(payload: WindPocInput): Promise<WindPocResult> {
+  async evalLateral(payload: LateralConfig): Promise<LateralAnalysisResult> {
     await this.init();
-    return this.call<WindPocResult>({
-      type: 'eval_wind_poc',
+    return this.call<LateralAnalysisResult>({
+      type: 'eval_lateral',
       payload,
     });
   }
