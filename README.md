@@ -26,5 +26,8 @@ npm run build # Typecheck + bundle production static site into dist/
 ## Engineering Disclaimer
 This tool is provided for educational, visualization, and preliminary load estimation purposes only. It is not a substitute for licensed structural engineering judgment, project-specific site hazard lookups, or official building code verification.
 
+## Stay Updated
+You can get project updates on the architecture and design decisions behind this tool on [Substack](https://aeccoder.substack.com/).
+
 ## License
 Licensed under the [Apache License 2.0](./LICENSE).
