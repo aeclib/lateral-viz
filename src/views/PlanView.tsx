@@ -42,6 +42,7 @@ export function PlanView(props: PlanViewProps) {
       windwardPsf: wLvl.windward_psf,
       leewardPsf: wLvl.leeward_psf,
       sidePsf: res.wind.surface_pressures.side_psf,
+      tributaryHeightFt: Math.round((wLvl.tributary_top_ft - wLvl.tributary_bottom_ft) * 100) / 100,
     };
   });
 
@@ -281,36 +282,64 @@ export function PlanView(props: PlanViewProps) {
 
           <rect width="760" height="460" fill="url(#plan-grid)" class="text-slate-900 dark:text-slate-100" />
 
-          {/* Perimeter Wind Pressure Bars (when Wind active) */}
+          {/* Perimeter Wind Pressure Bars (when Wind active): Amber=Windward, Sky=Leeward, Slate=Balanced Side */}
           {showWind() && activeRow() && (
-            <g opacity="0.8">
+            <g opacity="0.88">
+              {/* Top face (+Y North) */}
               <rect
                 x={geom().x0}
                 y={geom().y0 - 7}
                 width={geom().rectW}
                 height="7"
-                fill={props.config.wdir === 270 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
+                fill={
+                  props.config.wdir === 270
+                    ? 'rgba(245,158,11,0.58)'
+                    : props.config.wdir === 90
+                      ? 'rgba(14,165,233,0.48)'
+                      : 'rgba(148,163,184,0.38)'
+                }
               />
+              {/* Bottom face (-Y South) */}
               <rect
                 x={geom().x0}
                 y={geom().y1}
                 width={geom().rectW}
                 height="7"
-                fill={props.config.wdir === 90 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
+                fill={
+                  props.config.wdir === 90
+                    ? 'rgba(245,158,11,0.58)'
+                    : props.config.wdir === 270
+                      ? 'rgba(14,165,233,0.48)'
+                      : 'rgba(148,163,184,0.38)'
+                }
               />
+              {/* Left face (-X West) */}
               <rect
                 x={geom().x0 - 7}
                 y={geom().y0}
                 width="7"
                 height={geom().rectH}
-                fill={props.config.wdir === 0 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
+                fill={
+                  props.config.wdir === 0
+                    ? 'rgba(245,158,11,0.58)'
+                    : props.config.wdir === 180
+                      ? 'rgba(14,165,233,0.48)'
+                      : 'rgba(148,163,184,0.38)'
+                }
               />
+              {/* Right face (+X East) */}
               <rect
                 x={geom().x1}
                 y={geom().y0}
                 width="7"
                 height={geom().rectH}
-                fill={props.config.wdir === 180 ? 'rgba(245,158,11,0.5)' : 'rgba(56,189,248,0.3)'}
+                fill={
+                  props.config.wdir === 180
+                    ? 'rgba(245,158,11,0.58)'
+                    : props.config.wdir === 0
+                      ? 'rgba(14,165,233,0.48)'
+                      : 'rgba(148,163,184,0.38)'
+                }
               />
             </g>
           )}
@@ -480,12 +509,40 @@ export function PlanView(props: PlanViewProps) {
                 <text
                   x="10"
                   y={showSeismic() ? '88' : '67'}
-                  class="fill-slate-500 dark:fill-slate-400 font-mono text-[9px]"
+                  class="fill-slate-500 dark:fill-slate-400 font-mono text-[8.8px]"
                 >
-                  Wall pressures: +{activeRow()!.windwardPsf.toFixed(1)} / {activeRow()!.leewardPsf.toFixed(1)} / side{' '}
-                  {activeRow()!.sidePsf.toFixed(1)} psf
+                  (+{activeRow()!.windwardPsf.toFixed(1)} ww + {Math.abs(activeRow()!.leewardPsf).toFixed(1)} lw) ×{' '}
+                  {activeRow()!.tributaryHeightFt.toFixed(1)} ft trib → w_w
                 </text>
               )}
+            </g>
+          )}
+
+          {/* Bottom-left Wall Pressure Color Legend (matches Isometric View) */}
+          {showWind() && activeRow() && (
+            <g transform="translate(16, 404)" pointer-events="none">
+              <rect
+                width="412"
+                height="42"
+                rx="6"
+                class="fill-white/95 dark:fill-slate-950/90 stroke-slate-300 dark:stroke-slate-700"
+                stroke-width="1"
+              />
+              <text x="10" y="15" class="fill-slate-700 dark:fill-slate-200 font-mono text-[8.5px] font-bold uppercase">
+                WALL PRESSURE BARS (psf)
+              </text>
+              <rect x="10" y="23" width="10" height="10" rx="2" fill="rgba(245,158,11,0.58)" stroke="#d97706" stroke-width="0.8" />
+              <text x="24" y="31" class="fill-slate-700 dark:fill-slate-200 font-mono text-[8.8px]">
+                Windward +{activeRow()!.windwardPsf.toFixed(1)}
+              </text>
+              <rect x="136" y="23" width="10" height="10" rx="2" fill="rgba(14,165,233,0.48)" stroke="#0284c7" stroke-width="0.8" />
+              <text x="150" y="31" class="fill-slate-700 dark:fill-slate-200 font-mono text-[8.8px]">
+                Leeward {activeRow()!.leewardPsf.toFixed(1)}
+              </text>
+              <rect x="258" y="23" width="10" height="10" rx="2" fill="rgba(148,163,184,0.38)" stroke="#64748b" stroke-width="0.8" />
+              <text x="272" y="31" class="fill-slate-500 dark:fill-slate-400 font-mono text-[8.8px]">
+                Side {activeRow()!.sidePsf.toFixed(1)} (balanced ⊥)
+              </text>
             </g>
           )}
 

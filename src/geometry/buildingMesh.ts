@@ -44,6 +44,11 @@ export interface LoadStrip3D {
   lineLoadPlf: number;
   storyShearKips: number;
   storyShearPlf: number;
+  /** Wind pressure resolution details (populated for wind strips) */
+  windwardPsf?: number;
+  leewardPsf?: number;
+  tributaryHeightFt?: number;
+  hasRoofOrParapetThrust?: boolean;
   /** 4 corners of horizontal load ribbon: [innerA, innerB, outerB, outerA] */
   polygon: [Vec3, Vec3, Vec3, Vec3];
   /** Outer load envelope edge [outerA, outerB] */
@@ -484,6 +489,8 @@ export function buildBuildingScene(
     const maxStripDepthFt = Math.max(11, Math.min(28, Math.max(L, B) * 0.34));
     const gapFt = 1.0;
 
+    const windLevelsByNum = new Map(result.wind.levels.map((l) => [l.level, l]));
+
     const pushStrip = (
       kind: 'wind' | 'seismic',
       zOffset: number,
@@ -493,6 +500,10 @@ export function buildBuildingScene(
         const forceKips = kind === 'wind' ? row.windForceKips : row.seismicForceKips;
         const storyShearKips = kind === 'wind' ? row.windStoryShearKips : row.seismicStoryShearKips;
         const storyShearPlf = kind === 'wind' ? row.windStoryShearPlf : row.seismicStoryShearPlf;
+        const wLvl = windLevelsByNum.get(row.level);
+        const tribH = wLvl ? Math.round((wLvl.tributary_top_ft - wLvl.tributary_bottom_ft) * 100) / 100 : undefined;
+        const isRoof = row.level === stories;
+        const hasRoofOrParapetThrust = isRoof && (roofRise > 0.05 || parapet > 0);
 
         const depth = Math.max(4.5, (plf / maxPlf) * maxStripDepthFt);
         const z = row.elevationFt + zOffset;
@@ -569,6 +580,14 @@ export function buildBuildingScene(
           lineLoadPlf: plf,
           storyShearKips,
           storyShearPlf,
+          ...(kind === 'wind' && wLvl
+            ? {
+                windwardPsf: wLvl.windward_psf,
+                leewardPsf: wLvl.leeward_psf,
+                tributaryHeightFt: tribH,
+                hasRoofOrParapetThrust,
+              }
+            : {}),
           polygon: [innerA, innerB, outerB, outerA],
           outerEdge: [outerA, outerB],
           ticks,

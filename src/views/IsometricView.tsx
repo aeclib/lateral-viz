@@ -25,6 +25,7 @@ interface IsometricViewProps {
 interface HoverInfo {
   title: string;
   detail: string;
+  resolution?: string;
   subdetail?: string;
 }
 
@@ -39,25 +40,33 @@ function getFaceFill(role: FaceRole, pressurePsf: number | null, showHeatmap: bo
 
   const p = Math.abs(pressurePsf ?? 15);
   if (role === 'windward') {
-    const alpha = Math.max(0.2, Math.min(0.68, p / 48));
+    const alpha = Math.max(0.24, Math.min(0.72, p / 46));
     return `rgba(245, 158, 11, ${alpha.toFixed(2)})`;
   }
   if (role === 'leeward') {
-    const alpha = Math.max(0.16, Math.min(0.55, p / 38));
+    const alpha = Math.max(0.22, Math.min(0.62, p / 34));
     return `rgba(14, 165, 233, ${alpha.toFixed(2)})`;
   }
   if (role === 'side') {
-    const alpha = Math.max(0.1, Math.min(0.36, p / 60));
-    return `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+    // Muted cool slate so out-of-plane balanced side suction stays visually distinct from leeward pull
+    return 'rgba(148, 163, 184, 0.28)';
   }
   if (role === 'roof_windward' || role === 'roof_leeward' || role === 'roof_flat') {
-    const alpha = Math.max(0.16, Math.min(0.48, p / 58));
+    const alpha = Math.max(0.16, Math.min(0.45, p / 58));
     return `rgba(99, 102, 241, ${alpha.toFixed(2)})`;
   }
   if (role === 'parapet') {
-    return 'rgba(251, 146, 60, 0.5)';
+    return 'rgba(251, 146, 60, 0.55)';
   }
   return 'rgba(226, 232, 240, 0.8)';
+}
+
+function describeFaceContribution(role: FaceRole): string {
+  if (role === 'windward') return 'Resolves into level wind strips (inward push)';
+  if (role === 'leeward') return 'Resolves into level wind strips (downwind suction)';
+  if (role === 'parapet') return 'Resolves into Roof wind strip (net lateral thrust)';
+  if (role === 'side') return 'Out-of-plane suction (balanced left/right — not in lateral strip)';
+  return 'Primarily vertical uplift (sloped horizontal projection resolves to Roof strip)';
 }
 
 export function IsometricView(props: IsometricViewProps) {
@@ -242,9 +251,17 @@ export function IsometricView(props: IsometricViewProps) {
         opacity={dimmed ? 0.3 : 1}
         onPointerEnter={() => {
           setHoveredLevel(item.strip.level);
+          const resolution =
+            isWind &&
+            item.strip.windwardPsf !== undefined &&
+            item.strip.leewardPsf !== undefined &&
+            item.strip.tributaryHeightFt !== undefined
+              ? `Wall sum: (+${item.strip.windwardPsf.toFixed(1)} ww + ${Math.abs(item.strip.leewardPsf).toFixed(1)} lw psf) × ${item.strip.tributaryHeightFt.toFixed(1)} ft trib${item.strip.hasRoofOrParapetThrust ? ' + roof/parapet' : ''}`
+              : undefined;
           setHoverInfo({
-            title: `${item.strip.label} (${item.strip.elevationFt.toFixed(1)} ft) — ${isWind ? 'Wind' : 'Seismic'}`,
+            title: `${item.strip.label} (${item.strip.elevationFt.toFixed(1)} ft) — ${isWind ? 'Wind' : 'Seismic'} Strip`,
             detail: `Applied Level Load: ${item.strip.lineLoadPlf.toFixed(0)} plf (${item.strip.forceKips.toFixed(2)} kips)`,
+            resolution,
             subdetail: `Story ${item.strip.level} Shear Below: ${item.strip.storyShearPlf.toFixed(0)} plf (${item.strip.storyShearKips.toFixed(2)} kips)`,
           });
         }}
@@ -430,8 +447,9 @@ export function IsometricView(props: IsometricViewProps) {
                     title: item.face.label,
                     detail:
                       item.face.pressurePsf !== null
-                        ? `Wind Pressure: ${item.face.pressurePsf > 0 ? '+' : ''}${item.face.pressurePsf.toFixed(1)} psf (${item.face.role.replace('_', ' ')})`
+                        ? `Wind Pressure: ${item.face.pressurePsf > 0 ? '+' : ''}${item.face.pressurePsf.toFixed(1)} psf`
                         : item.face.role.replace('_', ' '),
+                    subdetail: describeFaceContribution(item.face.role),
                   });
                 }}
                 onPointerLeave={() => {
@@ -578,6 +596,54 @@ export function IsometricView(props: IsometricViewProps) {
             </g>
           )}
 
+          {/* Embedded Wind Pressure Color Legend (when Wind Pressure Map active) */}
+          {showHeatmap() && showWind() && props.result && (
+            <g transform="translate(68, 362)" pointer-events="none">
+              <rect
+                width="332"
+                height="84"
+                rx="7"
+                class="fill-white/95 dark:fill-slate-950/90 stroke-slate-300 dark:stroke-slate-700"
+                stroke-width="1"
+              />
+              <text
+                x="10"
+                y="16"
+                class="fill-slate-800 dark:fill-slate-100 font-mono text-[9px] font-bold uppercase"
+              >
+                SURFACE WIND PRESSURES → STRIP RESOLUTION
+              </text>
+
+              {/* Row 1: Windward + Leeward (lateral-contributing) */}
+              <rect x="10" y="24" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.55)" stroke="#d97706" stroke-width="0.9" />
+              <text x="26" y="33" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9px]">
+                Windward: +{(props.result.wind.pressure_profile[0]?.windward_psf ?? 0).toFixed(1)}→+
+                {props.result.wind.surface_pressures.windward_at_eave_psf.toFixed(1)} psf
+              </text>
+
+              <rect x="184" y="24" width="11" height="11" rx="2" fill="rgba(14, 165, 233, 0.48)" stroke="#0284c7" stroke-width="0.9" />
+              <text x="200" y="33" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9px]">
+                Leeward: {props.result.wind.surface_pressures.leeward_psf.toFixed(1)} psf
+              </text>
+
+              {/* Row 2: Side walls + Roof */}
+              <rect x="10" y="42" width="11" height="11" rx="2" fill="rgba(148, 163, 184, 0.35)" stroke="#64748b" stroke-width="0.9" />
+              <text x="26" y="51" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9px]">
+                Side: {props.result.wind.surface_pressures.side_psf.toFixed(1)} psf (balanced ⊥)
+              </text>
+
+              <rect x="184" y="42" width="11" height="11" rx="2" fill="rgba(99, 102, 241, 0.35)" stroke="#4f46e5" stroke-width="0.9" />
+              <text x="200" y="51" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9px]">
+                Roof: {props.result.wind.surface_pressures.roof_windward_neg_psf.toFixed(1)} psf (uplift)
+              </text>
+
+              {/* Resolution note */}
+              <text x="10" y="72" class="fill-amber-700 dark:fill-amber-300 font-mono text-[8.5px] font-semibold">
+                Strip w_w (plf) = ∫(Windward + |Leeward|) dz over level trib. height
+              </text>
+            </g>
+          )}
+
           {/* Mini North Compass (rotates with camera azimuth) */}
           <g transform="translate(36, 420)" pointer-events="none">
             <circle
@@ -618,9 +684,10 @@ export function IsometricView(props: IsometricViewProps) {
 
         {/* Floating Hover Readout Pill */}
         {hoverInfo() && (
-          <div class="pointer-events-none absolute top-3 left-3 px-3 py-2 rounded-lg bg-slate-900/90 dark:bg-slate-950/95 text-white border border-slate-700 shadow-lg text-xs font-mono space-y-0.5">
+          <div class="pointer-events-none absolute top-3 left-3 px-3 py-2 rounded-lg bg-slate-900/95 dark:bg-slate-950/95 text-white border border-slate-700 shadow-lg text-xs font-mono space-y-0.5 max-w-sm">
             <div class="font-semibold text-sky-300">{hoverInfo()!.title}</div>
             <div>{hoverInfo()!.detail}</div>
+            {hoverInfo()!.resolution && <div class="text-amber-300 text-[11px]">{hoverInfo()!.resolution}</div>}
             {hoverInfo()!.subdetail && <div class="text-slate-300 text-[11px]">{hoverInfo()!.subdetail}</div>}
           </div>
         )}
