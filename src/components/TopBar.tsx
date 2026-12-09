@@ -70,14 +70,6 @@ export function TopBar(props: TopBarProps) {
           </svg>
           <div class="flex items-center gap-2">
             <span class="text-sm sm:text-base font-bold tracking-tight">Lateral-Viz</span>
-            <a
-              href="https://github.com/aeclib/aeclib"
-              target="_blank"
-              rel="noreferrer"
-              class="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800 hover:underline"
-            >
-              Built by aeclib{props.engineInfo ? ` v${props.engineInfo.aeclibVersion}` : ''}
-            </a>
           </div>
         </div>
 

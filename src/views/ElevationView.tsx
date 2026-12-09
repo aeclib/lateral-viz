@@ -498,14 +498,13 @@ export function ElevationView(props: ElevationViewProps) {
             {layout().isAlongY ? `B = ${props.config.B} ft` : `L = ${props.config.L} ft`}
           </text>
 
-          {/* Footer attribution */}
+          {/* Footer metadata */}
           <text
             x="744"
             y="450"
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >
-            Built by aeclib {props.aeclibVersion ? `v${props.aeclibVersion}` : ''} •{' '}
             {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} • 2D Elevation SVG
           </text>
         </svg>

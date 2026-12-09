@@ -185,14 +185,14 @@ export default function App() {
       </main>
 
       <footer class="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 py-3 px-4 text-center text-xs text-slate-500 font-mono">
-        Built by{' '}
+        Built with{' '}
         <a
           href="https://github.com/aeclib/aeclib"
           target="_blank"
           rel="noreferrer"
           class="text-sky-600 dark:text-sky-400 hover:underline font-semibold"
         >
-          aeclib
+          aeclib{aeclibVer() ? ` v${aeclibVer()}` : ''}
         </a>{' '}
         • Educational &amp; preliminary lateral load visualization (levels &amp; width, stopping at Base Shear V = ΣFᵢ)
       </footer>

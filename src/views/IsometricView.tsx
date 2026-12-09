@@ -670,14 +670,13 @@ export function IsometricView(props: IsometricViewProps) {
             </text>
           </g>
 
-          {/* Footer attribution */}
+          {/* Footer metadata */}
           <text
             x="764"
             y="448"
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >
-            Built by aeclib {props.aeclibVersion ? `v${props.aeclibVersion}` : ''} •{' '}
             {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} • Isometric 2.5D SVG
           </text>
         </svg>
