@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "license": "Apache-2.0",
   "description": "Free, open-source client-side lateral wind and seismic load visualizer built with aeclib",
   "scripts": {
     "predev": "python3 scripts/bundle-aeclib.py --allow-existing",
