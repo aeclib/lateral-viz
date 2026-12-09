@@ -6,6 +6,11 @@ import { decodeQueryToConfig, encodeConfigToQuery } from './state/urlSync';
 import { TopBar } from './components/TopBar';
 import { ControlPanel } from './components/ControlPanel';
 import { SummaryBar } from './components/SummaryBar';
+import {
+  DisclaimerModal,
+  hasAcceptedDisclaimer,
+  persistDisclaimerAccepted,
+} from './components/DisclaimerModal';
 import { IsometricView } from './views/IsometricView';
 import { ElevationView } from './views/ElevationView';
 import { PlanView } from './views/PlanView';
@@ -14,6 +19,7 @@ export default function App() {
   const initialParsed = decodeQueryToConfig(window.location.search);
 
   const [theme, setTheme] = createSignal<'light' | 'dark'>('light');
+  const [showDisclaimer, setShowDisclaimer] = createSignal(!hasAcceptedDisclaimer());
   const [config, setConfig] = createSignal<LateralConfig>(initialParsed.config);
   const [urlNotice, setUrlNotice] = createSignal<string | null>(
     initialParsed.adjustedKeys.length > 0
@@ -54,6 +60,11 @@ export default function App() {
   const resetConfig = () => {
     setConfig({ ...DEFAULT_CONFIG });
     setUrlNotice(null);
+  };
+
+  const dismissDisclaimer = () => {
+    persistDisclaimerAccepted();
+    setShowDisclaimer(false);
   };
 
   // Boot Pyodide + aeclib Web Worker
@@ -194,8 +205,17 @@ export default function App() {
         >
           aeclib{aeclibVer() ? ` v${aeclibVer()}` : ''}
         </a>{' '}
-        • Educational &amp; preliminary lateral load visualization (levels &amp; width, stopping at Base Shear V = ΣFᵢ)
+        •{' '}
+        <button
+          type="button"
+          onClick={() => setShowDisclaimer(true)}
+          class="underline hover:text-slate-700 dark:hover:text-slate-300"
+        >
+          Disclaimer
+        </button>
       </footer>
+
+      <DisclaimerModal open={showDisclaimer()} onDismiss={dismissDisclaimer} />
     </div>
   );
 }
