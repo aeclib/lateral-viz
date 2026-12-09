@@ -11,6 +11,7 @@ import {
   hasAcceptedDisclaimer,
   persistDisclaimerAccepted,
 } from './components/DisclaimerModal';
+import { ConfirmResetModal } from './components/ConfirmResetModal';
 import { IsometricView } from './views/IsometricView';
 import { ElevationView } from './views/ElevationView';
 import { PlanView } from './views/PlanView';
@@ -20,6 +21,7 @@ export default function App() {
 
   const [theme, setTheme] = createSignal<'light' | 'dark'>('light');
   const [showDisclaimer, setShowDisclaimer] = createSignal(!hasAcceptedDisclaimer());
+  const [showResetConfirm, setShowResetConfirm] = createSignal(false);
   const [config, setConfig] = createSignal<LateralConfig>(initialParsed.config);
   const [urlNotice, setUrlNotice] = createSignal<string | null>(
     initialParsed.adjustedKeys.length > 0
@@ -60,6 +62,7 @@ export default function App() {
   const resetConfig = () => {
     setConfig({ ...DEFAULT_CONFIG });
     setUrlNotice(null);
+    setShowResetConfirm(false);
   };
 
   const dismissDisclaimer = () => {
@@ -120,7 +123,7 @@ export default function App() {
       <TopBar
         config={config()}
         onPatch={patchConfig}
-        onReset={resetConfig}
+        onReset={() => setShowResetConfirm(true)}
         engineStage={engineStage()}
         engineMessage={engineMessage()}
         engineInfo={engineInfo()}
@@ -216,6 +219,11 @@ export default function App() {
       </footer>
 
       <DisclaimerModal open={showDisclaimer()} onDismiss={dismissDisclaimer} />
+      <ConfirmResetModal
+        open={showResetConfirm()}
+        onCancel={() => setShowResetConfirm(false)}
+        onConfirm={resetConfig}
+      />
     </div>
   );
 }
