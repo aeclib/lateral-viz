@@ -28,10 +28,17 @@ export function SummaryBar(props: SummaryBarProps) {
               : 'border-slate-200 dark:border-slate-800'
           }`}
         >
-          <div class="flex items-center justify-between text-xs">
+          <div class="flex items-center justify-between text-xs gap-2">
             <span class="font-mono uppercase tracking-wider text-slate-500">
               Wind Base Shear ({props.result ? `${props.result.windLoadFactor}W` : 'W'})
             </span>
+            {props.result && (
+              <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80">
+                {props.result.effectiveWindProcedure === 'envelope'
+                  ? `Ch. 28 Env • Case ${props.result.wind.load_case ?? 'A'}`
+                  : 'Ch. 27 Dir.'}
+              </span>
+            )}
           </div>
           <div class="mt-1 flex items-baseline gap-2">
             <span class="text-2xl font-bold font-mono text-amber-600 dark:text-amber-400">
@@ -49,6 +56,10 @@ export function SummaryBar(props: SummaryBarProps) {
               <span>qₕ={props.result.wind.q_h_psf.toFixed(1)} psf</span>
               <span>Kₕ={props.result.wind.k_h.toFixed(3)}</span>
               <span>Kₑ={props.result.wind.criteria.k_e.toFixed(3)}</span>
+              {props.result.effectiveWindProcedure === 'envelope' &&
+                props.result.wind.geometry.end_zone_width_ft !== undefined && (
+                  <span>2a={props.result.wind.geometry.end_zone_width_ft.toFixed(1)} ft</span>
+                )}
             </div>
           )}
         </div>

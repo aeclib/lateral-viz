@@ -100,28 +100,68 @@ export function ElevationView(props: ElevationViewProps) {
     const l = layout();
     if (!res) return null;
 
+    const isEnvelope = res.wind.procedure === 'envelope';
     const pts = res.wind.pressure_profile;
-    const maxWw = Math.max(1, ...pts.map((p) => p.windward_psf));
     const maxBarPx = 92;
+    const gradeTopY = l.yOf(res.wind.ground_tributary.z_top_ft);
+
+    if (isEnvelope) {
+      const minWallPsf = 16.0 * res.wind.load_factor;
+      const minGoverns = Boolean(res.wind.minimum_load_governs);
+      const endPsf = minGoverns
+        ? minWallPsf
+        : (res.wind.surface_pressures.windward_end_zone_psf ?? pts[0]?.end_zone_net_lateral_psf ?? 0);
+      const intPsf = minGoverns
+        ? minWallPsf
+        : (res.wind.surface_pressures.windward_interior_zone_psf ?? pts[0]?.interior_zone_net_lateral_psf ?? 0);
+      const leePsf = res.wind.surface_pressures.leeward_interior_zone_psf ?? 0;
+      const maxVal = Math.max(1, endPsf, intPsf);
+      const endBarW = (endPsf / maxVal) * maxBarPx;
+      const intBarW = (intPsf / maxVal) * maxBarPx;
+      const yEave = l.yOf(l.eaveH);
+
+      const intPoly = `${l.bldgLeft},${l.groundY} ${(l.bldgLeft - intBarW).toFixed(1)},${l.groundY} ${(l.bldgLeft - intBarW).toFixed(1)},${yEave.toFixed(1)} ${l.bldgLeft},${yEave.toFixed(1)}`;
+      const endPoly = `${l.bldgLeft},${l.groundY} ${(l.bldgLeft - endBarW).toFixed(1)},${l.groundY} ${(l.bldgLeft - endBarW).toFixed(1)},${yEave.toFixed(1)} ${l.bldgLeft},${yEave.toFixed(1)}`;
+
+      return {
+        isEnvelope: true,
+        minGoverns,
+        polygon: intPoly,
+        endZonePolygon: minGoverns ? null : endPoly,
+        gradeTopY,
+        gradeBarW: endBarW,
+        bottomPsf: intPsf,
+        topPsf: endPsf,
+        interiorPsf: intPsf,
+        leewardPsf: leePsf,
+        leewardBarW: minGoverns ? 0 : Math.min(44, (Math.abs(leePsf) / maxVal) * maxBarPx),
+      };
+    }
+
+    const maxWw = Math.max(1, ...pts.map((p) => p.windward_psf ?? 0));
 
     const polyPoints: string[] = [`${l.bldgLeft},${l.groundY}`];
     for (const pt of pts) {
-      const barW = (pt.windward_psf / maxWw) * maxBarPx;
+      const barW = ((pt.windward_psf ?? 0) / maxWw) * maxBarPx;
       polyPoints.push(`${(l.bldgLeft - barW).toFixed(1)},${l.yOf(pt.z_ft).toFixed(1)}`);
     }
     polyPoints.push(`${l.bldgLeft},${l.yOf(l.eaveH).toFixed(1)}`);
 
-    const gradeTopY = l.yOf(res.wind.ground_tributary.z_top_ft);
     const gradeBarW = ((pts[0]?.windward_psf ?? 0) / maxWw) * maxBarPx;
+    const leePsf = res.wind.surface_pressures.leeward_psf ?? 0;
 
     return {
+      isEnvelope: false,
+      minGoverns: false,
       polygon: polyPoints.join(' '),
+      endZonePolygon: null as string | null,
       gradeTopY,
       gradeBarW,
       bottomPsf: pts[0]?.windward_psf ?? 0,
       topPsf: pts[pts.length - 1]?.windward_psf ?? 0,
-      leewardPsf: res.wind.surface_pressures.leeward_psf,
-      leewardBarW: Math.min(44, (Math.abs(res.wind.surface_pressures.leeward_psf) / maxWw) * maxBarPx),
+      interiorPsf: pts[pts.length - 1]?.windward_psf ?? 0,
+      leewardPsf: leePsf,
+      leewardBarW: Math.min(44, (Math.abs(leePsf) / maxWw) * maxBarPx),
     };
   });
 
@@ -250,9 +290,18 @@ export function ElevationView(props: ElevationViewProps) {
             GRADE (0.0 ft)
           </text>
 
-          {/* Left: Windward Pressure Profile p_w(z) */}
+          {/* Left: Windward Pressure Profile p_w(z) or Uniform Envelope Pressure */}
           {showWind() && windPressureProfile() && (
             <g>
+              {windPressureProfile()!.endZonePolygon && (
+                <polygon
+                  points={windPressureProfile()!.endZonePolygon!}
+                  fill="rgba(234, 88, 12, 0.16)"
+                  stroke="#c2410c"
+                  stroke-width="1.3"
+                  stroke-dasharray="4 2"
+                />
+              )}
               <polygon
                 points={windPressureProfile()!.polygon}
                 fill="rgba(245, 158, 11, 0.22)"
@@ -284,9 +333,17 @@ export function ElevationView(props: ElevationViewProps) {
                 x={layout().bldgLeft - 96}
                 y={layout().yOf(layout().eaveH) - 8}
                 text-anchor="start"
-                class="fill-amber-600 dark:fill-amber-400 font-mono text-[10.5px] font-semibold"
+                class={`font-mono text-[10.5px] font-semibold ${
+                  windPressureProfile()!.isEnvelope
+                    ? 'fill-orange-700 dark:fill-orange-300'
+                    : 'fill-amber-600 dark:fill-amber-400'
+                }`}
               >
-                +{windPressureProfile()!.topPsf.toFixed(1)} psf
+                {windPressureProfile()!.isEnvelope
+                  ? windPressureProfile()!.minGoverns
+                    ? `Min. +${windPressureProfile()!.topPsf.toFixed(1)} psf`
+                    : `2a +${windPressureProfile()!.topPsf.toFixed(1)} / Int +${windPressureProfile()!.interiorPsf.toFixed(1)}`
+                  : `+${windPressureProfile()!.topPsf.toFixed(1)} psf`}
               </text>
               <text
                 x={layout().bldgLeft - 96}
@@ -294,28 +351,36 @@ export function ElevationView(props: ElevationViewProps) {
                 text-anchor="start"
                 class="fill-slate-400 font-mono text-[9.5px]"
               >
-                Windward p_w(z)
+                {windPressureProfile()!.isEnvelope
+                  ? windPressureProfile()!.minGoverns
+                    ? 'Envelope Min. Wall'
+                    : 'Envelope Windward (psf)'
+                  : 'Windward p_w(z)'}
               </text>
 
               {/* Leeward suction block on right wall face */}
-              <rect
-                x={layout().bldgRight}
-                y={layout().yOf(layout().eaveH)}
-                width={windPressureProfile()!.leewardBarW}
-                height={layout().groundY - layout().yOf(layout().eaveH)}
-                fill="rgba(14, 165, 233, 0.18)"
-                stroke="#0ea5e9"
-                stroke-width="1.2"
-                stroke-dasharray="3 2"
-              />
-              <text
-                x={layout().bldgRight + windPressureProfile()!.leewardBarW / 2}
-                y={layout().yOf(layout().eaveH) - 6}
-                text-anchor="middle"
-                class="fill-sky-600 dark:fill-sky-400 font-mono text-[9.5px] font-semibold"
-              >
-                {windPressureProfile()!.leewardPsf.toFixed(1)} psf
-              </text>
+              {windPressureProfile()!.leewardBarW > 0 && (
+                <>
+                  <rect
+                    x={layout().bldgRight}
+                    y={layout().yOf(layout().eaveH)}
+                    width={windPressureProfile()!.leewardBarW}
+                    height={layout().groundY - layout().yOf(layout().eaveH)}
+                    fill="rgba(14, 165, 233, 0.18)"
+                    stroke="#0ea5e9"
+                    stroke-width="1.2"
+                    stroke-dasharray="3 2"
+                  />
+                  <text
+                    x={layout().bldgRight + windPressureProfile()!.leewardBarW / 2}
+                    y={layout().yOf(layout().eaveH) - 6}
+                    text-anchor="middle"
+                    class="fill-sky-600 dark:fill-sky-400 font-mono text-[9.5px] font-semibold"
+                  >
+                    {windPressureProfile()!.leewardPsf.toFixed(1)} psf
+                  </text>
+                </>
+              )}
             </g>
           )}
 
@@ -596,7 +661,8 @@ export function ElevationView(props: ElevationViewProps) {
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >
-            {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} • 2D Elevation SVG
+            {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} •{' '}
+            {props.result?.effectiveWindProcedure === 'envelope' ? 'Ch. 28 Envelope' : 'Ch. 27 Directional'} • 2D Elevation SVG
           </text>
         </svg>
       </div>

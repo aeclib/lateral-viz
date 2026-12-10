@@ -222,6 +222,16 @@ export function IsometricView(props: IsometricViewProps) {
         const p2 = projectPoint(tk.tip, cam);
         return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
       });
+      const endZoneProj = strip.endZoneSegment
+        ? {
+            pointsStr: projectPolygon(strip.endZoneSegment.polygon, cam).pointsStr,
+            edgeA: projectPoint(strip.endZoneSegment.outerEdge[0], cam),
+            edgeB: projectPoint(strip.endZoneSegment.outerEdge[1], cam),
+            stepA: projectPoint(strip.endZoneSegment.stepEdge[0], cam),
+            stepB: projectPoint(strip.endZoneSegment.stepEdge[1], cam),
+            labelPt: projectPoint(strip.endZoneSegment.labelAnchor, cam),
+          }
+        : undefined;
       return {
         strip,
         pointsStr: poly.pointsStr,
@@ -229,6 +239,7 @@ export function IsometricView(props: IsometricViewProps) {
         edgeA,
         edgeB,
         labelPt,
+        endZoneProj,
         ticks,
       };
     });
@@ -265,6 +276,14 @@ export function IsometricView(props: IsometricViewProps) {
     edgeA: { x: number; y: number };
     edgeB: { x: number; y: number };
     labelPt: { x: number; y: number };
+    endZoneProj?: {
+      pointsStr: string;
+      edgeA: { x: number; y: number };
+      edgeB: { x: number; y: number };
+      stepA: { x: number; y: number };
+      stepB: { x: number; y: number };
+      labelPt: { x: number; y: number };
+    };
     ticks: { x1: number; y1: number; x2: number; y2: number }[];
   }) => {
     const isWind = item.strip.kind === 'wind';
@@ -278,6 +297,8 @@ export function IsometricView(props: IsometricViewProps) {
       : isHighlighted
         ? 'rgba(139, 92, 246, 0.34)'
         : 'rgba(139, 92, 246, 0.17)';
+    const endZoneFill = isHighlighted ? 'rgba(234, 88, 12, 0.44)' : 'rgba(234, 88, 12, 0.28)';
+    const endZoneStroke = '#c2410c';
 
     return (
       <g
@@ -285,16 +306,30 @@ export function IsometricView(props: IsometricViewProps) {
         opacity={dimmed ? 0.3 : 1}
         onPointerEnter={() => {
           setHoveredLevel(item.strip.level);
-          const resolution =
+          let resolution: string | undefined;
+          let detail = `Applied Level Load: ${item.strip.lineLoadPlf.toFixed(0)} plf (${item.strip.forceKips.toFixed(2)} kips)`;
+          if (isWind && item.strip.windProcedure === 'envelope') {
+            if (
+              item.strip.endZoneLineLoadPlf !== undefined &&
+              item.strip.interiorZoneLineLoadPlf !== undefined &&
+              item.strip.endZoneWidthFt !== undefined
+            ) {
+              detail = item.strip.minimumLoadGoverns
+                ? `Min. Load Governs: ${item.strip.lineLoadPlf.toFixed(0)} plf uniform (${item.strip.forceKips.toFixed(2)} kips)`
+                : `2a End (${item.strip.endZoneWidthFt.toFixed(1)} ft): ${item.strip.endZoneLineLoadPlf.toFixed(0)} plf • Interior: ${item.strip.interiorZoneLineLoadPlf.toFixed(0)} plf`;
+              resolution = `Weighted Avg: ${item.strip.lineLoadPlf.toFixed(0)} plf (${item.strip.forceKips.toFixed(2)} kips) • ${item.strip.tributaryHeightFt?.toFixed(1) ?? '—'} ft trib${item.strip.hasRoofOrParapetThrust ? ' + roof/parapet' : ''}`;
+            }
+          } else if (
             isWind &&
             item.strip.windwardPsf !== undefined &&
             item.strip.leewardPsf !== undefined &&
             item.strip.tributaryHeightFt !== undefined
-              ? `Wall sum: (+${item.strip.windwardPsf.toFixed(1)} ww + ${Math.abs(item.strip.leewardPsf).toFixed(1)} lw psf) × ${item.strip.tributaryHeightFt.toFixed(1)} ft trib${item.strip.hasRoofOrParapetThrust ? ' + roof/parapet' : ''}`
-              : undefined;
+          ) {
+            resolution = `Wall sum: (+${item.strip.windwardPsf.toFixed(1)} ww + ${Math.abs(item.strip.leewardPsf).toFixed(1)} lw psf) × ${item.strip.tributaryHeightFt.toFixed(1)} ft trib${item.strip.hasRoofOrParapetThrust ? ' + roof/parapet' : ''}`;
+          }
           setHoverInfo({
             title: `${item.strip.label} (${item.strip.elevationFt.toFixed(1)} ft) — ${isWind ? 'Wind' : 'Seismic'} Strip`,
-            detail: `Applied Level Load: ${item.strip.lineLoadPlf.toFixed(0)} plf (${item.strip.forceKips.toFixed(2)} kips)`,
+            detail,
             resolution,
             subdetail: `Story ${item.strip.level} Shear Below: ${item.strip.storyShearPlf.toFixed(0)} plf (${item.strip.storyShearKips.toFixed(2)} kips)`,
           });
@@ -304,7 +339,7 @@ export function IsometricView(props: IsometricViewProps) {
           setHoverInfo(null);
         }}
       >
-        {/* Translucent distributed load strip */}
+        {/* Translucent distributed load strip (or Interior Zone when stepped) */}
         <polygon
           points={item.pointsStr}
           fill={fillColor}
@@ -325,6 +360,36 @@ export function IsometricView(props: IsometricViewProps) {
           stroke-dasharray={isWind ? undefined : '5 3'}
         />
 
+        {/* Higher-pressure 2a End Zone segment (Envelope Procedure) */}
+        {item.endZoneProj && (
+          <g>
+            <polygon
+              points={item.endZoneProj.pointsStr}
+              fill={endZoneFill}
+              stroke={endZoneStroke}
+              stroke-opacity={isHighlighted ? '0.95' : '0.65'}
+              stroke-width={isHighlighted ? '1.4' : '0.95'}
+              stroke-linejoin="round"
+            />
+            <line
+              x1={item.endZoneProj.edgeA.x}
+              y1={item.endZoneProj.edgeA.y}
+              x2={item.endZoneProj.edgeB.x}
+              y2={item.endZoneProj.edgeB.y}
+              stroke={endZoneStroke}
+              stroke-width={isHighlighted ? '2.5' : '1.9'}
+            />
+            <line
+              x1={item.endZoneProj.stepA.x}
+              y1={item.endZoneProj.stepA.y}
+              x2={item.endZoneProj.stepB.x}
+              y2={item.endZoneProj.stepB.y}
+              stroke={endZoneStroke}
+              stroke-width={isHighlighted ? '2.1' : '1.5'}
+            />
+          </g>
+        )}
+
         {/* Faint evenly-spaced interval arrows inside the strip */}
         <g pointer-events="none">
           {item.ticks.map((tk) => (
@@ -342,7 +407,7 @@ export function IsometricView(props: IsometricViewProps) {
           ))}
         </g>
 
-        {/* Inline applied level plf label on outer edge (shown for single mode or hovered / top & bottom levels) */}
+        {/* Inline applied level plf label on outer edge */}
         {(props.config.mode !== 'both' || isHighlighted || item.strip.level === props.config.stories) && (
           <text
             x={item.labelPt.x}
@@ -353,9 +418,26 @@ export function IsometricView(props: IsometricViewProps) {
               isWind ? 'fill-amber-700 dark:fill-amber-300' : 'fill-violet-700 dark:fill-violet-300'
             }`}
           >
-            {item.strip.lineLoadPlf.toFixed(0)} plf
+            {item.endZoneProj && item.strip.interiorZoneLineLoadPlf !== undefined
+              ? `${item.strip.interiorZoneLineLoadPlf.toFixed(0)} plf`
+              : `${item.strip.lineLoadPlf.toFixed(0)} plf`}
           </text>
         )}
+
+        {/* Inline 2a End Zone plf callout on top level or hovered level */}
+        {item.endZoneProj &&
+          item.strip.endZoneLineLoadPlf !== undefined &&
+          (isHighlighted || item.strip.level === props.config.stories) && (
+            <text
+              x={item.endZoneProj.labelPt.x}
+              y={item.endZoneProj.labelPt.y - 4}
+              text-anchor="middle"
+              pointer-events="none"
+              class="fill-orange-700 dark:fill-orange-300 font-mono text-[9px] font-bold"
+            >
+              2a: {item.strip.endZoneLineLoadPlf.toFixed(0)} plf
+            </text>
+          )}
       </g>
     );
   };
@@ -606,7 +688,9 @@ export function IsometricView(props: IsometricViewProps) {
                 y="18"
                 class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px] font-bold uppercase"
               >
-                SURFACE WIND PRESSURES → STRIP RESOLUTION
+                {props.result.wind.procedure === 'envelope'
+                  ? `ENVELOPE WIND PRESSURES (CASE ${props.result.wind.load_case ?? 'A'}) → STEPPED STRIP`
+                  : 'SURFACE WIND PRESSURES → STRIP RESOLUTION'}
               </text>
               <text
                 x="716"
@@ -614,7 +698,11 @@ export function IsometricView(props: IsometricViewProps) {
                 text-anchor="end"
                 class="fill-amber-700 dark:fill-amber-300 font-mono text-[9px] font-semibold"
               >
-                Strip w_w (plf) = ∫(Windward + |Leeward|) dz over level trib. height
+                {props.result.wind.procedure === 'envelope'
+                  ? props.result.wind.minimum_load_governs
+                    ? 'Minimum design wind load governs (16 psf wall / 8 psf roof)'
+                    : `End Zone 2a = ${(props.result.wind.geometry.end_zone_width_ft ?? 0).toFixed(1)} ft • Interior = ${(props.result.wind.geometry.interior_zone_width_ft ?? 0).toFixed(1)} ft`
+                  : 'Strip w_w (plf) = ∫(Windward + |Leeward|) dz over level trib. height'}
               </text>
 
               <line
@@ -626,27 +714,51 @@ export function IsometricView(props: IsometricViewProps) {
                 stroke-width="0.8"
               />
 
-              {/* Single clean horizontal row of all 4 surface swatches */}
-              <rect x="12" y="36" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.55)" stroke="#d97706" stroke-width="0.9" />
-              <text x="28" y="45" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
-                Windward: +{(props.result.wind.pressure_profile[0]?.windward_psf ?? 0).toFixed(1)}→+
-                {props.result.wind.surface_pressures.windward_at_eave_psf.toFixed(1)} psf
-              </text>
+              {props.result.wind.procedure === 'envelope' ? (
+                <>
+                  <rect x="12" y="36" width="11" height="11" rx="2" fill="rgba(234, 88, 12, 0.36)" stroke="#c2410c" stroke-width="0.9" />
+                  <text x="28" y="45" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    2a End Wall: +{(props.result.wind.surface_pressures.windward_end_zone_psf ?? 0).toFixed(1)} /{' '}
+                    {(props.result.wind.surface_pressures.leeward_end_zone_psf ?? 0).toFixed(1)} psf
+                  </text>
 
-              <rect x="218" y="36" width="11" height="11" rx="2" fill="rgba(14, 165, 233, 0.48)" stroke="#0284c7" stroke-width="0.9" />
-              <text x="234" y="45" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
-                Leeward: {props.result.wind.surface_pressures.leeward_psf.toFixed(1)} psf
-              </text>
+                  <rect x="256" y="36" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.45)" stroke="#d97706" stroke-width="0.9" />
+                  <text x="272" y="45" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    Interior Wall: +{(props.result.wind.surface_pressures.windward_interior_zone_psf ?? 0).toFixed(1)} /{' '}
+                    {(props.result.wind.surface_pressures.leeward_interior_zone_psf ?? 0).toFixed(1)} psf
+                  </text>
 
-              <rect x="372" y="36" width="11" height="11" rx="2" fill="rgba(148, 163, 184, 0.35)" stroke="#64748b" stroke-width="0.9" />
-              <text x="388" y="45" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
-                Side: {props.result.wind.surface_pressures.side_psf.toFixed(1)} psf (balanced ⊥)
-              </text>
+                  <rect x="518" y="36" width="11" height="11" rx="2" fill="rgba(99, 102, 241, 0.35)" stroke="#4f46e5" stroke-width="0.9" />
+                  <text x="534" y="45" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
+                    Roof 2E/2: {(props.result.wind.surface_pressures.roof_windward_end_zone_psf ?? 0).toFixed(1)} /{' '}
+                    {(props.result.wind.surface_pressures.roof_windward_interior_zone_psf ?? 0).toFixed(1)} psf
+                  </text>
+                </>
+              ) : (
+                <>
+                  {/* Single clean horizontal row of all 4 Directional surface swatches */}
+                  <rect x="12" y="36" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.55)" stroke="#d97706" stroke-width="0.9" />
+                  <text x="28" y="45" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    Windward: +{(props.result.wind.pressure_profile[0]?.windward_psf ?? 0).toFixed(1)}→+
+                    {(props.result.wind.surface_pressures.windward_at_eave_psf ?? 0).toFixed(1)} psf
+                  </text>
 
-              <rect x="562" y="36" width="11" height="11" rx="2" fill="rgba(99, 102, 241, 0.35)" stroke="#4f46e5" stroke-width="0.9" />
-              <text x="578" y="45" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
-                Roof: {props.result.wind.surface_pressures.roof_windward_neg_psf.toFixed(1)} psf (uplift)
-              </text>
+                  <rect x="218" y="36" width="11" height="11" rx="2" fill="rgba(14, 165, 233, 0.48)" stroke="#0284c7" stroke-width="0.9" />
+                  <text x="234" y="45" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    Leeward: {(props.result.wind.surface_pressures.leeward_psf ?? 0).toFixed(1)} psf
+                  </text>
+
+                  <rect x="372" y="36" width="11" height="11" rx="2" fill="rgba(148, 163, 184, 0.35)" stroke="#64748b" stroke-width="0.9" />
+                  <text x="388" y="45" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
+                    Side: {(props.result.wind.surface_pressures.side_psf ?? 0).toFixed(1)} psf (balanced ⊥)
+                  </text>
+
+                  <rect x="562" y="36" width="11" height="11" rx="2" fill="rgba(99, 102, 241, 0.35)" stroke="#4f46e5" stroke-width="0.9" />
+                  <text x="578" y="45" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
+                    Roof: {(props.result.wind.surface_pressures.roof_windward_neg_psf ?? 0).toFixed(1)} psf (uplift)
+                  </text>
+                </>
+              )}
             </g>
           )}
 
@@ -893,7 +1005,8 @@ export function IsometricView(props: IsometricViewProps) {
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >
-            {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} • Isometric 2.5D SVG
+            {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} •{' '}
+            {props.result?.effectiveWindProcedure === 'envelope' ? 'Ch. 28 Envelope' : 'Ch. 27 Directional'} • Isometric 2.5D SVG
           </text>
         </svg>
 

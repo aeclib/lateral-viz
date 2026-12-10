@@ -19,6 +19,7 @@ describe('URL query param serialization (urlSync)', () => {
       roof: 'flat' as const,
       pitch: 0,
       parapet: 3.5,
+      wproc: 'envelope' as const,
       V: 145,
       exp: 'D' as const,
       consKe: false,
@@ -34,6 +35,7 @@ describe('URL query param serialization (urlSync)', () => {
     const query = encodeConfigToQuery(custom);
     expect(query).toContain('v=1');
     expect(query).toContain('code=ibc2018');
+    expect(query).toContain('wproc=envelope');
     expect(query).toContain('consKe=0');
 
     const { config, adjustedKeys } = decodeQueryToConfig(query);

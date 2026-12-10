@@ -37,7 +37,12 @@ const PYTHON_BRIDGE = `
 import json
 from aeclib.us.structural import resolve_asce_edition
 from aeclib.us.structural.load_combinations import get_load_combinations
-from aeclib.us.structural.wind import calc_wind_level_loads
+from aeclib.us.structural.wind import (
+    calc_envelope_wind_loads,
+    calc_mean_roof_height,
+    calc_wind_level_loads,
+    validate_envelope_eligibility,
+)
 from aeclib.us.structural.seismic import calc_seismic_level_loads
 
 
@@ -67,24 +72,81 @@ def _run_edition(cfg: dict, code_id: str, w_factor: float, s_factor: float):
         width_perp = float(cfg["B"])
         wind_normal_to_ridge = False
 
-    wind_res = calc_wind_level_loads(
-        story_heights_ft=story_heights,
+    roof_type = str(cfg["roof"])
+    roof_pitch = float(cfg["pitch"])
+    eave_h = sum(story_heights)
+    slope_run = 0.0 if roof_type == "flat" else (
+        (length_parallel if wind_normal_to_ridge else width_perp)
+        if roof_type == "monoslope"
+        else 0.5 * (length_parallel if wind_normal_to_ridge else width_perp)
+    )
+    roof_geom = calc_mean_roof_height(eave_h, roof_type, roof_pitch, slope_run)
+    mean_h = float(roof_geom["mean_roof_height_ft"])
+
+    envelope_eligibility = validate_envelope_eligibility(
+        mean_roof_height_ft=mean_h,
         length_parallel_ft=length_parallel,
         width_perpendicular_ft=width_perp,
-        basic_wind_speed_mph=float(cfg["V"]),
-        exposure_category=str(cfg["exp"]),
-        risk_category=str(cfg["risk"]),
         enclosure_classification=str(cfg["encl"]),
-        roof_type=str(cfg["roof"]),
-        roof_pitch_deg=float(cfg["pitch"]),
-        parapet_height_ft=float(cfg["parapet"]),
-        elevation_ft=float(cfg["elev"]),
-        conservative_ke=bool(cfg["consKe"]),
-        k_zt=float(cfg["Kzt"]),
+        roof_type=roof_type,
         edition=code_id,
-        load_factor=w_factor,
-        wind_normal_to_ridge=wind_normal_to_ridge,
     )
+
+    requested_proc = str(cfg.get("wproc", "directional")).lower()
+    if requested_proc not in ("directional", "envelope"):
+        requested_proc = "directional"
+
+    fallback_advisories = []
+    if requested_proc == "envelope" and envelope_eligibility["eligible"]:
+        effective_proc = "envelope"
+        wind_res = calc_envelope_wind_loads(
+            story_heights_ft=story_heights,
+            length_parallel_ft=length_parallel,
+            width_perpendicular_ft=width_perp,
+            basic_wind_speed_mph=float(cfg["V"]),
+            exposure_category=str(cfg["exp"]),
+            risk_category=str(cfg["risk"]),
+            enclosure_classification=str(cfg["encl"]),
+            roof_type=roof_type,
+            roof_pitch_deg=roof_pitch,
+            parapet_height_ft=float(cfg["parapet"]),
+            elevation_ft=float(cfg["elev"]),
+            conservative_ke=bool(cfg["consKe"]),
+            k_zt=float(cfg["Kzt"]),
+            edition=code_id,
+            load_factor=w_factor,
+            wind_normal_to_ridge=wind_normal_to_ridge,
+            is_moment_resisting_frame=(str(cfg.get("lfrs")) == "steel_smf"),
+            enforce_eligibility=True,
+        )
+    else:
+        effective_proc = "directional"
+        if requested_proc == "envelope" and not envelope_eligibility["eligible"]:
+            reason_text = " ".join(envelope_eligibility.get("reasons", []))
+            fallback_advisories.append({
+                "code": "envelope_fallback_to_directional",
+                "severity": "warning",
+                "message": f"Envelope Procedure is ineligible for this building ({reason_text}) Showing Directional Procedure instead.",
+            })
+        wind_res = calc_wind_level_loads(
+            story_heights_ft=story_heights,
+            length_parallel_ft=length_parallel,
+            width_perpendicular_ft=width_perp,
+            basic_wind_speed_mph=float(cfg["V"]),
+            exposure_category=str(cfg["exp"]),
+            risk_category=str(cfg["risk"]),
+            enclosure_classification=str(cfg["encl"]),
+            roof_type=roof_type,
+            roof_pitch_deg=roof_pitch,
+            parapet_height_ft=float(cfg["parapet"]),
+            elevation_ft=float(cfg["elev"]),
+            conservative_ke=bool(cfg["consKe"]),
+            k_zt=float(cfg["Kzt"]),
+            edition=code_id,
+            load_factor=w_factor,
+            wind_normal_to_ridge=wind_normal_to_ridge,
+            procedure="directional",
+        )
 
     direct_mode = str(cfg["smode"]) == "direct"
     seismic_res = calc_seismic_level_loads(
@@ -108,7 +170,7 @@ def _run_edition(cfg: dict, code_id: str, w_factor: float, s_factor: float):
         load_factor=s_factor,
     )
 
-    return wind_res, seismic_res
+    return wind_res, seismic_res, requested_proc, effective_proc, envelope_eligibility, fallback_advisories
 
 
 def eval_lateral_json(payload_json: str) -> str:
@@ -118,7 +180,14 @@ def eval_lateral_json(payload_json: str) -> str:
     w_factor, s_factor = _extract_load_factors(basis)
 
     asce_ed = resolve_asce_edition(code_id).value
-    wind_res, seismic_res = _run_edition(cfg, code_id, w_factor, s_factor)
+    (
+        wind_res,
+        seismic_res,
+        requested_proc,
+        effective_proc,
+        envelope_eligibility,
+        fallback_advisories,
+    ) = _run_edition(cfg, code_id, w_factor, s_factor)
 
     vw = float(wind_res["base_shear_kips"])
     vs = float(seismic_res["base_shear_kips"])
@@ -135,7 +204,11 @@ def eval_lateral_json(payload_json: str) -> str:
     # Merge & deduplicate advisories by code
     seen = set()
     advisories = []
-    for item in list(wind_res.get("advisories", [])) + list(seismic_res.get("advisories", [])):
+    for item in (
+        list(fallback_advisories)
+        + list(wind_res.get("advisories", []))
+        + list(seismic_res.get("advisories", []))
+    ):
         if item["code"] not in seen:
             seen.add(item["code"])
             advisories.append(item)
@@ -144,6 +217,9 @@ def eval_lateral_json(payload_json: str) -> str:
         "code": code_id,
         "asceEdition": asce_ed,
         "basis": basis,
+        "requestedWindProcedure": requested_proc,
+        "effectiveWindProcedure": effective_proc,
+        "envelopeEligibility": envelope_eligibility,
         "windLoadFactor": w_factor,
         "seismicLoadFactor": s_factor,
         "wind": wind_res,

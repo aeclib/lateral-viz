@@ -45,14 +45,26 @@ export interface LoadStrip3D {
   storyShearKips: number;
   storyShearPlf: number;
   /** Wind pressure resolution details (populated for wind strips) */
+  windProcedure?: 'directional' | 'envelope';
   windwardPsf?: number;
   leewardPsf?: number;
+  endZoneLineLoadPlf?: number;
+  interiorZoneLineLoadPlf?: number;
+  endZoneWidthFt?: number;
+  minimumLoadGoverns?: boolean;
   tributaryHeightFt?: number;
   hasRoofOrParapetThrust?: boolean;
-  /** 4 corners of horizontal load ribbon: [innerA, innerB, outerB, outerA] */
+  /** 4 corners of horizontal load ribbon (or interior zone when stepped): [innerA, innerB, outerB, outerA] */
   polygon: [Vec3, Vec3, Vec3, Vec3];
   /** Outer load envelope edge [outerA, outerB] */
   outerEdge: [Vec3, Vec3];
+  /** Optional higher-pressure 2a End Zone segment (ASCE 7 Ch. 28 Envelope Procedure) */
+  endZoneSegment?: {
+    polygon: [Vec3, Vec3, Vec3, Vec3];
+    outerEdge: [Vec3, Vec3];
+    stepEdge: [Vec3, Vec3];
+    labelAnchor: Vec3;
+  };
   /** Faint evenly-spaced internal arrows running from outer edge toward building face */
   ticks: StripArrowTick[];
   /** Midpoint along outer edge for inline plf label */
@@ -123,13 +135,36 @@ export function buildBuildingScene(
 
   const faces: MeshFace[] = [];
 
+  const isEnvelope = result?.wind.procedure === 'envelope';
+
   const getWallPressure = (role: FaceRole, lvlIdx: number): number | null => {
     if (!result) return null;
-    if (role === 'windward') {
-      return result.wind.levels[lvlIdx]?.windward_psf ?? result.wind.surface_pressures.windward_at_eave_psf;
+    if (isEnvelope) {
+      if (role === 'windward') {
+        return (
+          result.wind.surface_pressures.windward_interior_zone_psf ??
+          result.wind.surface_pressures.windward_end_zone_psf ??
+          null
+        );
+      }
+      if (role === 'leeward') {
+        return (
+          result.wind.surface_pressures.leeward_interior_zone_psf ??
+          result.wind.surface_pressures.leeward_end_zone_psf ??
+          null
+        );
+      }
+      return result.wind.zone_pressures?.['1']?.external_psf ?? null;
     }
-    if (role === 'leeward') return result.wind.surface_pressures.leeward_psf;
-    return result.wind.surface_pressures.side_psf;
+    if (role === 'windward') {
+      return (
+        result.wind.levels[lvlIdx]?.windward_psf ??
+        result.wind.surface_pressures.windward_at_eave_psf ??
+        null
+      );
+    }
+    if (role === 'leeward') return result.wind.surface_pressures.leeward_psf ?? null;
+    return result.wind.surface_pressures.side_psf ?? null;
   };
 
   // Segmented story wall bands so windward pressure gradient displays cleanly with height
@@ -204,8 +239,16 @@ export function buildBuildingScene(
   }
 
   // Roof faces by roof type
-  const roofNegPsf = result ? result.wind.surface_pressures.roof_windward_neg_psf : null;
-  const roofLeePsf = result ? result.wind.surface_pressures.roof_leeward_psf : null;
+  const roofNegPsf = result
+    ? isEnvelope
+      ? (result.wind.surface_pressures.roof_windward_interior_zone_psf ?? null)
+      : (result.wind.surface_pressures.roof_windward_neg_psf ?? null)
+    : null;
+  const roofLeePsf = result
+    ? isEnvelope
+      ? (result.wind.surface_pressures.roof_leeward_interior_zone_psf ?? null)
+      : (result.wind.surface_pressures.roof_leeward_psf ?? null)
+    : null;
   const parapetPsf = result ? result.wind.surface_pressures.parapet_net_psf : null;
 
   if (roof === 'flat' || roofRise <= 0.05) {
@@ -485,11 +528,22 @@ export function buildBuildingScene(
       1,
       ...shearRows.map((r) => r.windLineLoadPlf),
       ...shearRows.map((r) => r.seismicLineLoadPlf),
+      ...result.wind.levels.map((l) => l.end_zone_line_load_plf ?? 0),
+      ...result.wind.levels.map((l) => l.interior_zone_line_load_plf ?? 0),
     );
     const maxStripDepthFt = Math.max(11, Math.min(28, Math.max(L, B) * 0.34));
     const gapFt = 1.0;
 
     const windLevelsByNum = new Map(result.wind.levels.map((l) => [l.level, l]));
+    const endZoneWidthFt = isEnvelope ? (result.wind.geometry.end_zone_width_ft ?? 0) : 0;
+
+    // Helper: map a normalized span coordinate t in [0, 1] and outward depth to 3D world coords
+    const stripPt = (t: number, depthFt: number, z: number): Vec3 => {
+      if (wdir === 0) return { x: -hx - gapFt - depthFt, y: -hy + t * B, z };
+      if (wdir === 180) return { x: hx + gapFt + depthFt, y: -hy + t * B, z };
+      if (wdir === 90) return { x: -hx + t * L, y: -hy - gapFt - depthFt, z };
+      return { x: -hx + t * L, y: hy + gapFt + depthFt, z };
+    };
 
     const pushStrip = (
       kind: 'wind' | 'seismic',
@@ -504,71 +558,70 @@ export function buildBuildingScene(
         const tribH = wLvl ? Math.round((wLvl.tributary_top_ft - wLvl.tributary_bottom_ft) * 100) / 100 : undefined;
         const isRoof = row.level === stories;
         const hasRoofOrParapetThrust = isRoof && (roofRise > 0.05 || parapet > 0);
-
-        const depth = Math.max(4.5, (plf / maxPlf) * maxStripDepthFt);
         const z = row.elevationFt + zOffset;
 
-        let innerA: Vec3;
-        let innerB: Vec3;
-        let outerA: Vec3;
-        let outerB: Vec3;
-        const ticks: StripArrowTick[] = [];
+        const endPlf = kind === 'wind' && isEnvelope ? wLvl?.end_zone_line_load_plf : undefined;
+        const intPlf = kind === 'wind' && isEnvelope ? wLvl?.interior_zone_line_load_plf : undefined;
+        const isStepped =
+          kind === 'wind' &&
+          isEnvelope &&
+          endPlf !== undefined &&
+          intPlf !== undefined &&
+          endZoneWidthFt > 0 &&
+          endZoneWidthFt < widthSpan - 0.05 &&
+          Math.abs(endPlf - intPlf) > 0.5;
 
-        if (wdir === 0) {
-          const xIn = -hx - gapFt;
-          const xOut = xIn - depth;
-          innerA = { x: xIn, y: -hy, z };
-          innerB = { x: xIn, y: hy, z };
-          outerA = { x: xOut, y: -hy, z };
-          outerB = { x: xOut, y: hy, z };
+        const ticks: StripArrowTick[] = [];
+        let polygon: [Vec3, Vec3, Vec3, Vec3];
+        let outerEdge: [Vec3, Vec3];
+        let endZoneSegment: LoadStrip3D['endZoneSegment'];
+        let labelAnchor: Vec3;
+
+        if (isStepped && endPlf !== undefined && intPlf !== undefined) {
+          const endFrac = Math.max(0.05, Math.min(0.95, endZoneWidthFt / widthSpan));
+          const depthEnd = Math.max(5.0, (endPlf / maxPlf) * maxStripDepthFt);
+          const depthInt = Math.max(4.0, (intPlf / maxPlf) * maxStripDepthFt);
+
+          const eInnerA = stripPt(0, 0, z);
+          const eInnerB = stripPt(endFrac, 0, z);
+          const eOuterA = stripPt(0, depthEnd, z);
+          const eOuterB = stripPt(endFrac, depthEnd, z);
+
+          const iInnerA = eInnerB;
+          const iInnerB = stripPt(1, 0, z);
+          const iOuterA = stripPt(endFrac, depthInt, z);
+          const iOuterB = stripPt(1, depthInt, z);
+
+          polygon = [iInnerA, iInnerB, iOuterB, iOuterA];
+          outerEdge = [iOuterA, iOuterB];
+          endZoneSegment = {
+            polygon: [eInnerA, eInnerB, eOuterB, eOuterA],
+            outerEdge: [eOuterA, eOuterB],
+            stepEdge: [eOuterB, iOuterA],
+            labelAnchor: stripPt(endFrac * 0.5, depthEnd, z),
+          };
+          labelAnchor = stripPt(endFrac + (1 - endFrac) * 0.5, depthInt, z);
+
           for (let s = 0; s < intervalCount; s++) {
             const t = (s + 0.5) / intervalCount;
-            const y = -hy + t * B;
-            ticks.push({ tail: { x: xOut + 0.5, y, z }, tip: { x: xIn - 0.6, y, z } });
-          }
-        } else if (wdir === 180) {
-          const xIn = hx + gapFt;
-          const xOut = xIn + depth;
-          innerA = { x: xIn, y: -hy, z };
-          innerB = { x: xIn, y: hy, z };
-          outerA = { x: xOut, y: -hy, z };
-          outerB = { x: xOut, y: hy, z };
-          for (let s = 0; s < intervalCount; s++) {
-            const t = (s + 0.5) / intervalCount;
-            const y = -hy + t * B;
-            ticks.push({ tail: { x: xOut - 0.5, y, z }, tip: { x: xIn + 0.6, y, z } });
-          }
-        } else if (wdir === 90) {
-          const yIn = -hy - gapFt;
-          const yOut = yIn - depth;
-          innerA = { x: -hx, y: yIn, z };
-          innerB = { x: hx, y: yIn, z };
-          outerA = { x: -hx, y: yOut, z };
-          outerB = { x: hx, y: yOut, z };
-          for (let s = 0; s < intervalCount; s++) {
-            const t = (s + 0.5) / intervalCount;
-            const x = -hx + t * L;
-            ticks.push({ tail: { x, y: yOut + 0.5, z }, tip: { x, y: yIn - 0.6, z } });
+            const d = t <= endFrac ? depthEnd : depthInt;
+            ticks.push({ tail: stripPt(t, Math.max(1.2, d - 0.5), z), tip: stripPt(t, 0.6, z) });
           }
         } else {
-          const yIn = hy + gapFt;
-          const yOut = yIn + depth;
-          innerA = { x: -hx, y: yIn, z };
-          innerB = { x: hx, y: yIn, z };
-          outerA = { x: -hx, y: yOut, z };
-          outerB = { x: hx, y: yOut, z };
+          const depth = Math.max(4.5, (plf / maxPlf) * maxStripDepthFt);
+          const innerA = stripPt(0, 0, z);
+          const innerB = stripPt(1, 0, z);
+          const outerA = stripPt(0, depth, z);
+          const outerB = stripPt(1, depth, z);
+          polygon = [innerA, innerB, outerB, outerA];
+          outerEdge = [outerA, outerB];
+          labelAnchor = stripPt(0.5, depth, z);
+
           for (let s = 0; s < intervalCount; s++) {
             const t = (s + 0.5) / intervalCount;
-            const x = -hx + t * L;
-            ticks.push({ tail: { x, y: yOut - 0.5, z }, tip: { x, y: yIn + 0.6, z } });
+            ticks.push({ tail: stripPt(t, Math.max(1.2, depth - 0.5), z), tip: stripPt(t, 0.6, z) });
           }
         }
-
-        const labelAnchor: Vec3 = {
-          x: 0.5 * (outerA.x + outerB.x),
-          y: 0.5 * (outerA.y + outerB.y),
-          z,
-        };
 
         strips.push({
           id: `${kind}-strip-L${row.level}`,
@@ -582,14 +635,20 @@ export function buildBuildingScene(
           storyShearPlf,
           ...(kind === 'wind' && wLvl
             ? {
+                windProcedure: result.wind.procedure,
                 windwardPsf: wLvl.windward_psf,
                 leewardPsf: wLvl.leeward_psf,
+                endZoneLineLoadPlf: wLvl.end_zone_line_load_plf,
+                interiorZoneLineLoadPlf: wLvl.interior_zone_line_load_plf,
+                endZoneWidthFt: isEnvelope ? endZoneWidthFt : undefined,
+                minimumLoadGoverns: result.wind.minimum_load_governs,
                 tributaryHeightFt: tribH,
                 hasRoofOrParapetThrust,
               }
             : {}),
-          polygon: [innerA, innerB, outerB, outerA],
-          outerEdge: [outerA, outerB],
+          polygon,
+          outerEdge,
+          endZoneSegment,
           ticks,
           labelAnchor,
         });

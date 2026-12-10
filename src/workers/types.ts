@@ -6,6 +6,7 @@ export type RoofType = 'flat' | 'gable' | 'hip' | 'monoslope';
 export type ExposureCategory = 'B' | 'C' | 'D';
 export type RiskCategory = 'I' | 'II' | 'III' | 'IV';
 export type EnclosureClassification = 'enclosed' | 'partially_enclosed' | 'open';
+export type WindProcedure = 'directional' | 'envelope';
 export type WindDirectionDeg = 0 | 90 | 180 | 270;
 export type GcpiCase = 'net' | 'pos' | 'neg';
 export type SeismicInputMode = 'mapped' | 'direct';
@@ -34,6 +35,7 @@ export interface LateralConfig {
   overhang: number;
 
   // Wind Criteria
+  wproc: WindProcedure;
   V: number;
   exp: ExposureCategory;
   risk: RiskCategory;
@@ -66,30 +68,52 @@ export interface AdvisoryItem {
   message: string;
 }
 
+export interface EnvelopeEligibility {
+  eligible: boolean;
+  reasons: string[];
+  advisories: AdvisoryItem[];
+  mean_roof_height_ft: number;
+  least_horizontal_dimension_ft: number;
+  max_mean_roof_height_ft: number;
+  enclosure_classification: EnclosureClassification;
+  roof_type: RoofType;
+  edition: string;
+}
+
 export interface WindLevelResult {
   level: number;
   label: string;
   elevation_ft: number;
   tributary_bottom_ft: number;
   tributary_top_ft: number;
-  k_z: number;
-  q_z_psf: number;
-  windward_psf: number;
-  leeward_psf: number;
+  k_z?: number;
+  q_z_psf?: number;
+  k_h?: number;
+  q_h_psf?: number;
+  windward_psf?: number;
+  leeward_psf?: number;
+  end_zone_line_load_plf?: number;
+  interior_zone_line_load_plf?: number;
   line_load_plf: number;
   force_kips: number;
 }
 
 export interface WindPressureProfilePoint {
   z_ft: number;
-  k_z: number;
-  q_z_psf: number;
-  windward_psf: number;
-  leeward_psf: number;
-  net_lateral_psf: number;
+  k_z?: number;
+  q_z_psf?: number;
+  windward_psf?: number;
+  leeward_psf?: number;
+  net_lateral_psf?: number;
+  k_h?: number;
+  q_h_psf?: number;
+  end_zone_net_lateral_psf?: number;
+  interior_zone_net_lateral_psf?: number;
 }
 
 export interface WindAnalysisResult {
+  procedure: WindProcedure;
+  load_case?: 'A' | 'B';
   edition: string;
   load_factor: number;
   criteria: {
@@ -104,6 +128,7 @@ export interface WindAnalysisResult {
     gc_pi_pos: number;
     gc_pi_neg: number;
   };
+  eligibility?: EnvelopeEligibility;
   geometry: {
     roof_type: RoofType;
     roof_pitch_deg: number;
@@ -115,17 +140,22 @@ export interface WindAnalysisResult {
     width_perpendicular_ft: number;
     parapet_height_ft: number;
     story_count: number;
+    a_ft?: number;
+    two_a_ft?: number;
+    end_zone_width_ft?: number;
+    interior_zone_width_ft?: number;
+    least_horizontal_dimension_ft?: number;
   };
   k_h: number;
   q_h_psf: number;
-  gust_factor: number;
-  wall_cp: {
+  gust_factor?: number;
+  wall_cp?: {
     windward: number;
     leeward: number;
     side: number;
     l_over_b: number;
   };
-  roof_cp: {
+  roof_cp?: {
     mode: string;
     h_over_l: number;
     roof_pitch_deg: number;
@@ -134,13 +164,38 @@ export interface WindAnalysisResult {
     leeward: number;
     zones: { zone: string; cp_neg: number; cp_pos: number }[];
   };
+  gcpf?: {
+    load_case: 'A' | 'B';
+    roof_pitch_deg: number;
+    zones: Record<string, number>;
+  };
+  zone_pressures?: Record<
+    string,
+    {
+      gc_pf: number;
+      external_psf: number;
+      with_pos_gcpi_psf: number;
+      with_neg_gcpi_psf: number;
+    }
+  >;
   surface_pressures: {
-    windward_at_eave_psf: number;
-    leeward_psf: number;
-    side_psf: number;
-    roof_windward_neg_psf: number;
-    roof_windward_pos_psf: number;
-    roof_leeward_psf: number;
+    // Directional procedure surface pressures
+    windward_at_eave_psf?: number;
+    leeward_psf?: number;
+    side_psf?: number;
+    roof_windward_neg_psf?: number;
+    roof_windward_pos_psf?: number;
+    roof_leeward_psf?: number;
+    // Envelope procedure surface pressures
+    windward_end_zone_psf?: number;
+    windward_interior_zone_psf?: number;
+    leeward_end_zone_psf?: number;
+    leeward_interior_zone_psf?: number;
+    roof_windward_end_zone_psf?: number;
+    roof_windward_interior_zone_psf?: number;
+    roof_leeward_end_zone_psf?: number;
+    roof_leeward_interior_zone_psf?: number;
+    // Common
     parapet_net_psf: number;
     internal_pos_psf: number;
     internal_neg_psf: number;
@@ -148,10 +203,15 @@ export interface WindAnalysisResult {
   pressure_profile: WindPressureProfilePoint[];
   ground_tributary: {
     z_top_ft: number;
+    end_zone_line_load_plf?: number;
+    interior_zone_line_load_plf?: number;
     line_load_plf: number;
     force_kips: number;
   };
   levels: WindLevelResult[];
+  minimum_load_governs?: boolean;
+  calculated_base_shear_kips?: number;
+  minimum_base_shear_kips?: number;
   base_shear_kips: number;
   base_shear_plf: number;
   advisories: AdvisoryItem[];
@@ -212,6 +272,9 @@ export interface LateralAnalysisResult {
   code: IbcCodeId;
   asceEdition: string;
   basis: DesignBasis;
+  requestedWindProcedure: WindProcedure;
+  effectiveWindProcedure: WindProcedure;
+  envelopeEligibility: EnvelopeEligibility;
   windLoadFactor: number;
   seismicLoadFactor: number;
   wind: WindAnalysisResult;

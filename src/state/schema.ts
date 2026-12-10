@@ -48,6 +48,7 @@ export const DEFAULT_CONFIG: LateralConfig = {
   parapet: 0,
   overhang: 2,
 
+  wproc: 'directional',
   V: 115,
   exp: 'C',
   risk: 'II',
@@ -241,6 +242,7 @@ export const lateralConfigSchema = z.object({
   parapet: z.number().min(0).max(8),
   overhang: z.number().min(0).max(6),
 
+  wproc: z.enum(['directional', 'envelope']),
   V: z.number().min(85).max(200),
   exp: z.enum(['B', 'C', 'D']),
   risk: z.enum(['I', 'II', 'III', 'IV']),

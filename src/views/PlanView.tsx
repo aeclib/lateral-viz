@@ -15,6 +15,15 @@ interface PlanStripGeom {
   kips: number;
   rect: { x: number; y: number; width: number; height: number };
   outerEdge: { x1: number; y1: number; x2: number; y2: number };
+  endZone?: {
+    rect: { x: number; y: number; width: number; height: number };
+    outerEdge: { x1: number; y1: number; x2: number; y2: number };
+    stepEdge: { x1: number; y1: number; x2: number; y2: number };
+    plf: number;
+    widthFt: number;
+    labelPos: { x: number; y: number; anchor: 'start' | 'middle' | 'end' };
+  };
+  interiorPlf?: number;
   ticks: { x1: number; y1: number; x2: number; y2: number }[];
   labelPos: { x: number; y: number; anchor: 'start' | 'middle' | 'end' };
 }
@@ -37,11 +46,26 @@ export function PlanView(props: PlanViewProps) {
     const lvlNum = selectedLevelNum();
     const row = rows.find((r) => r.level === lvlNum) ?? rows[rows.length - 1];
     const wLvl = res.wind.levels.find((l) => l.level === row.level) ?? res.wind.levels[res.wind.levels.length - 1];
+    const isEnvelope = res.wind.procedure === 'envelope';
     return {
       ...row,
-      windwardPsf: wLvl.windward_psf,
-      leewardPsf: wLvl.leeward_psf,
-      sidePsf: res.wind.surface_pressures.side_psf,
+      isEnvelope,
+      loadCase: res.wind.load_case ?? 'A',
+      minimumLoadGoverns: Boolean(res.wind.minimum_load_governs),
+      windwardPsf: isEnvelope
+        ? (res.wind.surface_pressures.windward_interior_zone_psf ?? 0)
+        : (wLvl.windward_psf ?? res.wind.surface_pressures.windward_at_eave_psf ?? 0),
+      windwardEndPsf: res.wind.surface_pressures.windward_end_zone_psf ?? 0,
+      leewardPsf: isEnvelope
+        ? (res.wind.surface_pressures.leeward_interior_zone_psf ?? 0)
+        : (wLvl.leeward_psf ?? res.wind.surface_pressures.leeward_psf ?? 0),
+      leewardEndPsf: res.wind.surface_pressures.leeward_end_zone_psf ?? 0,
+      sidePsf: res.wind.surface_pressures.side_psf ?? res.wind.zone_pressures?.['1']?.external_psf ?? null,
+      endZoneLineLoadPlf: wLvl.end_zone_line_load_plf,
+      interiorZoneLineLoadPlf: wLvl.interior_zone_line_load_plf,
+      endZoneWidthFt: res.wind.geometry.end_zone_width_ft ?? 0,
+      interiorZoneWidthFt: res.wind.geometry.interior_zone_width_ft ?? 0,
+      widthPerpFt: res.wind.geometry.width_perpendicular_ft,
       tributaryHeightFt: Math.round((wLvl.tributary_top_ft - wLvl.tributary_bottom_ft) * 100) / 100,
     };
   });
@@ -95,6 +119,8 @@ export function PlanView(props: PlanViewProps) {
     const maxPlf = Math.max(
       1,
       showWind() ? row.windLineLoadPlf : 0,
+      showWind() ? (row.endZoneLineLoadPlf ?? 0) : 0,
+      showWind() ? (row.interiorZoneLineLoadPlf ?? 0) : 0,
       showSeismic() ? row.seismicLineLoadPlf : 0,
     );
     const maxStripPx = 68;
@@ -105,28 +131,57 @@ export function PlanView(props: PlanViewProps) {
     const intervalCount = Math.max(5, Math.min(11, Math.round(spanPx / 28)));
 
     const buildStrip = (kind: 'wind' | 'seismic', plf: number, kips: number): PlanStripGeom => {
-      const depth = Math.max(20, (plf / maxPlf) * maxStripPx);
+      const endPlf = kind === 'wind' && row.isEnvelope ? row.endZoneLineLoadPlf : undefined;
+      const intPlf = kind === 'wind' && row.isEnvelope ? row.interiorZoneLineLoadPlf : undefined;
+      const isStepped =
+        kind === 'wind' &&
+        row.isEnvelope &&
+        endPlf !== undefined &&
+        intPlf !== undefined &&
+        row.endZoneWidthFt > 0 &&
+        row.endZoneWidthFt < row.widthPerpFt - 0.05 &&
+        Math.abs(endPlf - intPlf) > 0.5;
+
+      const endFrac = isStepped ? Math.max(0.08, Math.min(0.92, row.endZoneWidthFt / row.widthPerpFt)) : 0;
+      const depth = Math.max(20, ((isStepped && intPlf !== undefined ? intPlf : plf) / maxPlf) * maxStripPx);
+      const depthEnd = isStepped && endPlf !== undefined ? Math.max(24, (endPlf / maxPlf) * maxStripPx) : depth;
       const ticks: { x1: number; y1: number; x2: number; y2: number }[] = [];
 
       if (wdir === 0) {
-        // Left (-X) -> Right (+X)
+        // Left (-X) -> Right (+X); End zone on top/first segment [y0, ySplit]
         const xIn = g.x0 - gapPx;
         const xOut = xIn - depth;
+        const xOutEnd = xIn - depthEnd;
+        const ySplit = g.y0 + endFrac * g.rectH;
         for (let i = 0; i < intervalCount; i++) {
           const t = (i + 0.5) / intervalCount;
           const y = g.y0 + t * g.rectH;
-          ticks.push({ x1: xOut + 2, y1: y, x2: xIn - 2, y2: y });
+          const xStart = isStepped && t <= endFrac ? xOutEnd : xOut;
+          ticks.push({ x1: xStart + 2, y1: y, x2: xIn - 2, y2: y });
         }
         return {
           kind,
           plf,
           kips,
-          rect: { x: xOut, y: g.y0, width: depth, height: g.rectH },
-          outerEdge: { x1: xOut, y1: g.y0, x2: xOut, y2: g.y1 },
+          interiorPlf: isStepped ? intPlf : undefined,
+          rect: { x: xOut, y: isStepped ? ySplit : g.y0, width: depth, height: isStepped ? g.y1 - ySplit : g.rectH },
+          outerEdge: { x1: xOut, y1: isStepped ? ySplit : g.y0, x2: xOut, y2: g.y1 },
+          ...(isStepped && endPlf !== undefined
+            ? {
+                endZone: {
+                  rect: { x: xOutEnd, y: g.y0, width: depthEnd, height: ySplit - g.y0 },
+                  outerEdge: { x1: xOutEnd, y1: g.y0, x2: xOutEnd, y2: ySplit },
+                  stepEdge: { x1: xOutEnd, y1: ySplit, x2: xOut, y2: ySplit },
+                  plf: endPlf,
+                  widthFt: row.endZoneWidthFt,
+                  labelPos: { x: xOutEnd - 8, y: 0.5 * (g.y0 + ySplit) + 3, anchor: 'end' },
+                },
+              }
+            : {}),
           ticks,
           labelPos: {
             x: xOut - 8,
-            y: g.cy + (kind === 'wind' ? -8 : 10),
+            y: (isStepped ? 0.5 * (ySplit + g.y1) : g.cy) + (kind === 'wind' ? (isStepped ? 3 : -8) : 10),
             anchor: 'end',
           },
         };
@@ -136,44 +191,76 @@ export function PlanView(props: PlanViewProps) {
         // Right (+X) -> Left (-X)
         const xIn = g.x1 + gapPx;
         const xOut = xIn + depth;
+        const xOutEnd = xIn + depthEnd;
+        const ySplit = g.y0 + endFrac * g.rectH;
         for (let i = 0; i < intervalCount; i++) {
           const t = (i + 0.5) / intervalCount;
           const y = g.y0 + t * g.rectH;
-          ticks.push({ x1: xOut - 2, y1: y, x2: xIn + 2, y2: y });
+          const xStart = isStepped && t <= endFrac ? xOutEnd : xOut;
+          ticks.push({ x1: xStart - 2, y1: y, x2: xIn + 2, y2: y });
         }
         return {
           kind,
           plf,
           kips,
-          rect: { x: xIn, y: g.y0, width: depth, height: g.rectH },
-          outerEdge: { x1: xOut, y1: g.y0, x2: xOut, y2: g.y1 },
+          interiorPlf: isStepped ? intPlf : undefined,
+          rect: { x: xIn, y: isStepped ? ySplit : g.y0, width: depth, height: isStepped ? g.y1 - ySplit : g.rectH },
+          outerEdge: { x1: xOut, y1: isStepped ? ySplit : g.y0, x2: xOut, y2: g.y1 },
+          ...(isStepped && endPlf !== undefined
+            ? {
+                endZone: {
+                  rect: { x: xIn, y: g.y0, width: depthEnd, height: ySplit - g.y0 },
+                  outerEdge: { x1: xOutEnd, y1: g.y0, x2: xOutEnd, y2: ySplit },
+                  stepEdge: { x1: xOutEnd, y1: ySplit, x2: xOut, y2: ySplit },
+                  plf: endPlf,
+                  widthFt: row.endZoneWidthFt,
+                  labelPos: { x: xOutEnd + 8, y: 0.5 * (g.y0 + ySplit) + 3, anchor: 'start' },
+                },
+              }
+            : {}),
           ticks,
           labelPos: {
             x: xOut + 8,
-            y: g.cy + (kind === 'wind' ? -8 : 10),
+            y: (isStepped ? 0.5 * (ySplit + g.y1) : g.cy) + (kind === 'wind' ? (isStepped ? 3 : -8) : 10),
             anchor: 'start',
           },
         };
       }
 
       if (wdir === 90) {
-        // Bottom (-Y, South) -> Top (+Y, North)
+        // Bottom (-Y, South) -> Top (+Y, North); End zone on left segment [x0, xSplit]
         const yIn = g.y1 + gapPx;
         const yOut = yIn + depth;
+        const yOutEnd = yIn + depthEnd;
+        const xSplit = g.x0 + endFrac * g.rectW;
         for (let i = 0; i < intervalCount; i++) {
           const t = (i + 0.5) / intervalCount;
           const x = g.x0 + t * g.rectW;
-          ticks.push({ x1: x, y1: yOut - 2, x2: x, y2: yIn + 2 });
+          const yStart = isStepped && t <= endFrac ? yOutEnd : yOut;
+          ticks.push({ x1: x, y1: yStart - 2, x2: x, y2: yIn + 2 });
         }
         return {
           kind,
           plf,
           kips,
-          rect: { x: g.x0, y: yIn, width: g.rectW, height: depth },
-          outerEdge: { x1: g.x0, y1: yOut, x2: g.x1, y2: yOut },
+          interiorPlf: isStepped ? intPlf : undefined,
+          rect: { x: isStepped ? xSplit : g.x0, y: yIn, width: isStepped ? g.x1 - xSplit : g.rectW, height: depth },
+          outerEdge: { x1: isStepped ? xSplit : g.x0, y1: yOut, x2: g.x1, y2: yOut },
+          ...(isStepped && endPlf !== undefined
+            ? {
+                endZone: {
+                  rect: { x: g.x0, y: yIn, width: xSplit - g.x0, height: depthEnd },
+                  outerEdge: { x1: g.x0, y1: yOutEnd, x2: xSplit, y2: yOutEnd },
+                  stepEdge: { x1: xSplit, y1: yOutEnd, x2: xSplit, y2: yOut },
+                  plf: endPlf,
+                  widthFt: row.endZoneWidthFt,
+                  labelPos: { x: 0.5 * (g.x0 + xSplit), y: yOutEnd + 14, anchor: 'middle' },
+                },
+              }
+            : {}),
           ticks,
           labelPos: {
-            x: g.cx + (kind === 'wind' ? -60 : 60),
+            x: isStepped ? 0.5 * (xSplit + g.x1) : g.cx + (kind === 'wind' ? -60 : 60),
             y: yOut + 15,
             anchor: 'middle',
           },
@@ -183,20 +270,36 @@ export function PlanView(props: PlanViewProps) {
       // 270: Top (+Y, North) -> Bottom (-Y, South)
       const yIn = g.y0 - gapPx;
       const yOut = yIn - depth;
+      const yOutEnd = yIn - depthEnd;
+      const xSplit = g.x0 + endFrac * g.rectW;
       for (let i = 0; i < intervalCount; i++) {
         const t = (i + 0.5) / intervalCount;
         const x = g.x0 + t * g.rectW;
-        ticks.push({ x1: x, y1: yOut + 2, x2: x, y2: yIn - 2 });
+        const yStart = isStepped && t <= endFrac ? yOutEnd : yOut;
+        ticks.push({ x1: x, y1: yStart + 2, x2: x, y2: yIn - 2 });
       }
       return {
         kind,
         plf,
         kips,
-        rect: { x: g.x0, y: yOut, width: g.rectW, height: depth },
-        outerEdge: { x1: g.x0, y1: yOut, x2: g.x1, y2: yOut },
+        interiorPlf: isStepped ? intPlf : undefined,
+        rect: { x: isStepped ? xSplit : g.x0, y: yOut, width: isStepped ? g.x1 - xSplit : g.rectW, height: depth },
+        outerEdge: { x1: isStepped ? xSplit : g.x0, y1: yOut, x2: g.x1, y2: yOut },
+        ...(isStepped && endPlf !== undefined
+          ? {
+              endZone: {
+                rect: { x: g.x0, y: yOutEnd, width: xSplit - g.x0, height: depthEnd },
+                outerEdge: { x1: g.x0, y1: yOutEnd, x2: xSplit, y2: yOutEnd },
+                stepEdge: { x1: xSplit, y1: yOutEnd, x2: xSplit, y2: yOut },
+                plf: endPlf,
+                widthFt: row.endZoneWidthFt,
+                labelPos: { x: 0.5 * (g.x0 + xSplit), y: yOutEnd - 7, anchor: 'middle' },
+              },
+            }
+          : {}),
         ticks,
         labelPos: {
-          x: g.cx + (kind === 'wind' ? -60 : 60),
+          x: isStepped ? 0.5 * (xSplit + g.x1) : g.cx + (kind === 'wind' ? -60 : 60),
           y: yOut - 7,
           anchor: 'middle',
         },
@@ -447,6 +550,44 @@ export function PlanView(props: PlanViewProps) {
                     stroke-width="2"
                     stroke-dasharray={isWind ? undefined : '6 3'}
                   />
+                  {strip.endZone && (
+                    <g>
+                      <rect
+                        x={strip.endZone.rect.x}
+                        y={strip.endZone.rect.y}
+                        width={strip.endZone.rect.width}
+                        height={strip.endZone.rect.height}
+                        fill="rgba(234, 88, 12, 0.28)"
+                        stroke="#c2410c"
+                        stroke-opacity="0.65"
+                        stroke-width="1"
+                      />
+                      <line
+                        x1={strip.endZone.outerEdge.x1}
+                        y1={strip.endZone.outerEdge.y1}
+                        x2={strip.endZone.outerEdge.x2}
+                        y2={strip.endZone.outerEdge.y2}
+                        stroke="#c2410c"
+                        stroke-width="2.2"
+                      />
+                      <line
+                        x1={strip.endZone.stepEdge.x1}
+                        y1={strip.endZone.stepEdge.y1}
+                        x2={strip.endZone.stepEdge.x2}
+                        y2={strip.endZone.stepEdge.y2}
+                        stroke="#c2410c"
+                        stroke-width="1.8"
+                      />
+                      <text
+                        x={strip.endZone.labelPos.x}
+                        y={strip.endZone.labelPos.y}
+                        text-anchor={strip.endZone.labelPos.anchor}
+                        class="fill-orange-700 dark:fill-orange-300 font-mono text-[9.5px] font-bold"
+                      >
+                        2a ({strip.endZone.widthFt.toFixed(0)}&apos;): {strip.endZone.plf.toFixed(0)} plf
+                      </text>
+                    </g>
+                  )}
                   {strip.ticks.map((tk) => (
                     <line
                       x1={tk.x1}
@@ -468,7 +609,9 @@ export function PlanView(props: PlanViewProps) {
                       isWind ? 'fill-amber-700 dark:fill-amber-300' : 'fill-violet-700 dark:fill-violet-300'
                     }`}
                   >
-                    {isWind ? 'w_w' : 'w_s'} = {strip.plf.toFixed(0)} plf
+                    {strip.endZone && strip.interiorPlf !== undefined
+                      ? `Int = ${strip.interiorPlf.toFixed(0)} plf`
+                      : `${isWind ? 'w_w' : 'w_s'} = ${strip.plf.toFixed(0)} plf`}
                   </text>
                 </g>
               );
@@ -531,7 +674,9 @@ export function PlanView(props: PlanViewProps) {
                 stroke-width="1"
               />
               <text x="12" y="17" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px] font-bold uppercase">
-                WALL PRESSURE BARS (psf)
+                {activeRow()!.isEnvelope
+                  ? `ENVELOPE WALL ZONES (CASE ${activeRow()!.loadCase}) & 2a END STRIP`
+                  : 'WALL PRESSURE BARS (psf)'}
               </text>
               <text
                 x="716"
@@ -539,25 +684,49 @@ export function PlanView(props: PlanViewProps) {
                 text-anchor="end"
                 class="fill-amber-700 dark:fill-amber-300 font-mono text-[9px] font-semibold"
               >
-                (+{activeRow()!.windwardPsf.toFixed(1)} ww + {Math.abs(activeRow()!.leewardPsf).toFixed(1)} lw) ×{' '}
-                {activeRow()!.tributaryHeightFt.toFixed(1)} ft trib → w_w
+                {activeRow()!.isEnvelope
+                  ? activeRow()!.minimumLoadGoverns
+                    ? 'Minimum design wind load governs (16 psf wall / 8 psf roof)'
+                    : `End Zone 2a = ${activeRow()!.endZoneWidthFt.toFixed(1)} ft • Interior = ${activeRow()!.interiorZoneWidthFt.toFixed(1)} ft • Trib = ${activeRow()!.tributaryHeightFt.toFixed(1)} ft`
+                  : `(+${activeRow()!.windwardPsf.toFixed(1)} ww + ${Math.abs(activeRow()!.leewardPsf).toFixed(1)} lw) × ${activeRow()!.tributaryHeightFt.toFixed(1)} ft trib → w_w`}
               </text>
               <line x1="12" y1="25" x2="716" y2="25" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="0.8" />
 
-              <rect x="12" y="34" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.58)" stroke="#d97706" stroke-width="0.9" />
-              <text x="28" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
-                Windward +{activeRow()!.windwardPsf.toFixed(1)} psf
-              </text>
+              {activeRow()!.isEnvelope ? (
+                <>
+                  <rect x="12" y="34" width="11" height="11" rx="2" fill="rgba(234, 88, 12, 0.36)" stroke="#c2410c" stroke-width="0.9" />
+                  <text x="28" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    2a End Wall: +{activeRow()!.windwardEndPsf.toFixed(1)} / {activeRow()!.leewardEndPsf.toFixed(1)} psf
+                  </text>
 
-              <rect x="210" y="34" width="11" height="11" rx="2" fill="rgba(14, 165, 233, 0.48)" stroke="#0284c7" stroke-width="0.9" />
-              <text x="226" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
-                Leeward {activeRow()!.leewardPsf.toFixed(1)} psf
-              </text>
+                  <rect x="266" y="34" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.48)" stroke="#d97706" stroke-width="0.9" />
+                  <text x="282" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    Interior Wall: +{activeRow()!.windwardPsf.toFixed(1)} / {activeRow()!.leewardPsf.toFixed(1)} psf
+                  </text>
 
-              <rect x="394" y="34" width="11" height="11" rx="2" fill="rgba(148, 163, 184, 0.38)" stroke="#64748b" stroke-width="0.9" />
-              <text x="410" y="43" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
-                Side {activeRow()!.sidePsf.toFixed(1)} psf (balanced ⊥)
-              </text>
+                  <rect x="530" y="34" width="11" height="11" rx="2" fill="rgba(14, 165, 233, 0.48)" stroke="#0284c7" stroke-width="0.9" />
+                  <text x="546" y="43" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
+                    Avg w_w = {activeRow()!.windLineLoadPlf.toFixed(0)} plf
+                  </text>
+                </>
+              ) : (
+                <>
+                  <rect x="12" y="34" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.58)" stroke="#d97706" stroke-width="0.9" />
+                  <text x="28" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    Windward +{activeRow()!.windwardPsf.toFixed(1)} psf
+                  </text>
+
+                  <rect x="210" y="34" width="11" height="11" rx="2" fill="rgba(14, 165, 233, 0.48)" stroke="#0284c7" stroke-width="0.9" />
+                  <text x="226" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                    Leeward {activeRow()!.leewardPsf.toFixed(1)} psf
+                  </text>
+
+                  <rect x="394" y="34" width="11" height="11" rx="2" fill="rgba(148, 163, 184, 0.38)" stroke="#64748b" stroke-width="0.9" />
+                  <text x="410" y="43" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
+                    Side {(activeRow()!.sidePsf ?? 0).toFixed(1)} psf (balanced ⊥)
+                  </text>
+                </>
+              )}
             </g>
           )}
 
@@ -690,7 +859,8 @@ export function PlanView(props: PlanViewProps) {
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >
-            {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} • 2D Plan SVG
+            {props.config.code.toUpperCase()} • {props.config.basis.toUpperCase()} •{' '}
+            {props.result?.effectiveWindProcedure === 'envelope' ? 'Ch. 28 Envelope' : 'Ch. 27 Directional'} • 2D Plan SVG
           </text>
         </svg>
       </div>

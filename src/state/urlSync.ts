@@ -36,6 +36,7 @@ const STRING_KEYS: (keyof LateralConfig)[] = [
   'basis',
   'title',
   'roof',
+  'wproc',
   'exp',
   'risk',
   'encl',

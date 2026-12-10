@@ -17,6 +17,7 @@ import type {
   SeismicInputMode,
   SeismicSiteClass,
   WindDirectionDeg,
+  WindProcedure,
 } from '../workers/types';
 
 type TabId = 'presets' | 'building' | 'wind' | 'seismic';
@@ -326,6 +327,75 @@ export function ControlPanel(props: ControlPanelProps) {
         {/* WIND TAB */}
         {activeTab() === 'wind' && (
           <div class="space-y-3.5">
+            {/* MWFRS Procedure Toggle (Directional vs. Low-Rise Envelope) */}
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <label class="block text-xs font-medium">MWFRS Procedure</label>
+                {props.result?.effectiveWindProcedure === 'envelope' && (
+                  <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-semibold">
+                    Case {props.result.wind.load_case ?? 'A'}
+                  </span>
+                )}
+              </div>
+              <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                {(
+                  [
+                    ['directional', 'Directional (Ch. 27)'],
+                    ['envelope', 'Envelope (Ch. 28)'],
+                  ] as [WindProcedure, string][]
+                ).map(([val, label]) => {
+                  const isEnvIneligible = () =>
+                    val === 'envelope' && props.result !== null && !props.result.envelopeEligibility.eligible;
+                  const isActive = () =>
+                    props.result
+                      ? props.result.effectiveWindProcedure === val
+                      : props.config.wproc === val;
+                  return (
+                    <button
+                      type="button"
+                      disabled={isEnvIneligible()}
+                      onClick={() => props.onPatch({ wproc: val })}
+                      title={
+                        isEnvIneligible()
+                          ? props.result?.envelopeEligibility.reasons.join(' ')
+                          : undefined
+                      }
+                      class={`py-1.5 px-1 rounded text-[11px] font-medium transition-colors ${
+                        isActive()
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                          : isEnvIneligible()
+                            ? 'text-slate-400 dark:text-slate-600 cursor-not-allowed'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {props.result && !props.result.envelopeEligibility.eligible && (
+                <p class="text-[11px] font-mono text-amber-700 dark:text-amber-400 leading-snug">
+                  Envelope ineligible: {props.result.envelopeEligibility.reasons.join(' ')}
+                  {props.config.wproc === 'envelope' ? ' Showing Directional Procedure.' : ''}
+                </p>
+              )}
+
+              {props.result?.effectiveWindProcedure === 'envelope' && (
+                <div class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-600 dark:text-slate-300 space-y-0.5">
+                  <div>
+                    Edge strip a = <strong>{props.result.wind.geometry.a_ft?.toFixed(1)} ft</strong> • End Zone 2a ={' '}
+                    <strong>{props.result.wind.geometry.end_zone_width_ft?.toFixed(1)} ft</strong>
+                  </div>
+                  {props.result.wind.minimum_load_governs && (
+                    <div class="text-amber-700 dark:text-amber-300 font-semibold">
+                      Minimum load governs (16 psf wall / 8 psf roof)
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div class="space-y-1">
               <div class="flex justify-between text-xs">
                 <label class="font-medium">Basic Wind Speed (V)</label>
