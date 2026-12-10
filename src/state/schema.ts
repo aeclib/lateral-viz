@@ -33,7 +33,7 @@ export const DEFAULT_CONFIG: LateralConfig = {
   code: 'ibc2024',
   view: 'iso',
   lvl: 'all',
-  mode: 'both',
+  mode: 'wind',
   basis: 'lrfd',
   preset: 'mf-3s-gable',
   title: '',

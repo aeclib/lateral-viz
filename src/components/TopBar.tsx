@@ -99,7 +99,6 @@ export function TopBar(props: TopBarProps) {
               [
                 ['wind', 'Wind'],
                 ['seismic', 'Seismic'],
-                ['both', 'Both'],
               ] as [LoadDisplayMode, string][]
             ).map(([val, label]) => (
               <button
