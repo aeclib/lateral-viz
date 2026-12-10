@@ -30,8 +30,8 @@ export function ElevationView(props: ElevationViewProps) {
     const totalH = Math.max(12, eaveH + roofRise + parapet);
 
     // SVG geometry box for building centered horizontally around x=315
-    const groundY = 365;
-    const maxDrawH = 270;
+    const groundY = 336;
+    const maxDrawH = 256;
     const maxDrawW = 200;
     const pxPerFt = Math.min(maxDrawH / totalH, maxDrawW / Math.max(24, spanParallel));
     const drawW = Math.max(96, Math.min(maxDrawW, spanParallel * pxPerFt));
@@ -160,6 +160,19 @@ export function ElevationView(props: ElevationViewProps) {
   const showWind = () => props.config.mode === 'wind' || props.config.mode === 'both';
   const showSeismic = () => props.config.mode === 'seismic' || props.config.mode === 'both';
 
+  // Dynamic vertical bands inside a single self-contained SVG
+  const bands = createMemo(() => {
+    const modelH = 388;
+    const hasTable = props.result !== null;
+    const rowCount = (showWind() ? 1 : 0) + (showSeismic() ? 1 : 0);
+    const tableY = modelH + 10;
+    // Title bar (24) + Column header (22) + rows * 22
+    const tableH = hasTable ? 24 + 22 + rowCount * 22 : 0;
+    const footerY = (hasTable ? tableY + tableH + 10 : modelH + 10) + 12;
+    const totalH = footerY + 10;
+    return { modelH, hasTable, tableY, tableH, footerY, totalH };
+  });
+
   return (
     <div class="relative w-full flex flex-col bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
       {/* Header strip */}
@@ -184,13 +197,13 @@ export function ElevationView(props: ElevationViewProps) {
         </div>
       </div>
 
-      {/* SVG Elevation Diagram */}
-      <div class="flex-1 flex items-center justify-center p-2 min-h-[420px]">
+      {/* Single Self-Contained SVG Elevation Diagram with Dedicated Vertical Bands */}
+      <div class="flex-1 flex items-center justify-center p-2">
         <svg
-          viewBox="0 0 760 460"
-          class="w-full h-full max-h-[500px] select-none"
+          viewBox={`0 0 760 ${bands().totalH}`}
+          class="w-full h-auto select-none"
           role="img"
-          aria-label="2D Elevation diagram of vertical lateral wind and seismic loads summing to base shear"
+          aria-label="2D Elevation diagram of vertical lateral wind and seismic loads with base shear reconciliation table"
         >
           <defs>
             <marker
@@ -450,36 +463,6 @@ export function ElevationView(props: ElevationViewProps) {
             })}
           </g>
 
-          {/* Base Shear Summation Footer Callout (V = ΣF_i) */}
-          {props.result && (
-            <g transform={`translate(${layout().bldgRight + 54}, ${layout().groundY + 14})`}>
-              <rect
-                width="265"
-                height="58"
-                rx="7"
-                class="fill-slate-50 dark:fill-slate-950 stroke-slate-300 dark:stroke-slate-700"
-                stroke-width="1.2"
-              />
-              <text x="10" y="16" class="fill-slate-500 font-mono text-[9.5px] font-semibold uppercase">
-                Base Shear Reconciliation (V = ΣFᵢ)
-              </text>
-              {showWind() && (
-                <text x="10" y="33" class="fill-amber-700 dark:fill-amber-300 font-mono text-[11px] font-bold">
-                  Wind V_w = {props.result.wind.base_shear_kips.toFixed(2)} kips ({props.result.wind.base_shear_plf.toFixed(0)} plf)
-                </text>
-              )}
-              {showSeismic() && (
-                <text
-                  x="10"
-                  y={showWind() ? '49' : '35'}
-                  class="fill-violet-700 dark:fill-violet-300 font-mono text-[11px] font-bold"
-                >
-                  Seismic V_s = {props.result.seismic.base_shear_kips.toFixed(2)} kips ({props.result.seismic.base_shear_plf.toFixed(0)} plf)
-                </text>
-              )}
-            </g>
-          )}
-
           {/* Building width/span dimension below ground */}
           <line
             x1={layout().bldgLeft}
@@ -498,10 +481,118 @@ export function ElevationView(props: ElevationViewProps) {
             {layout().isAlongY ? `B = ${props.config.B} ft` : `L = ${props.config.L} ft`}
           </text>
 
+          {/* Band Separator */}
+          {bands().hasTable && (
+            <line
+              x1="16"
+              y1={bands().modelH}
+              x2="744"
+              y2={bands().modelH}
+              class="stroke-slate-200 dark:stroke-slate-800"
+              stroke-width="1"
+            />
+          )}
+
+          {/* Band 2 (inside SVG): Base Shear Reconciliation Table (V = ΣF_i) */}
+          {bands().hasTable && props.result && (
+            <g transform={`translate(16, ${bands().tableY})`}>
+              <rect
+                width="728"
+                height={bands().tableH}
+                rx="7"
+                class="fill-white dark:fill-slate-950/80 stroke-slate-200 dark:stroke-slate-800"
+                stroke-width="1"
+              />
+              <text x="12" y="16" class="fill-slate-800 dark:fill-slate-100 font-mono text-[9.5px] font-bold uppercase">
+                BASE SHEAR RECONCILIATION (V = ΣFᵢ)
+              </text>
+              <text x="716" y="16" text-anchor="end" class="fill-slate-400 font-mono text-[9px]">
+                Loaded Width B⊥ = {layout().widthPerp} ft • Grade trib. (0–{props.result.wind.ground_tributary.z_top_ft} ft) ={' '}
+                {props.result.wind.ground_tributary.force_kips.toFixed(2)} k to slab
+              </text>
+
+              <rect x="1" y="24" width="726" height="22" class="fill-slate-50 dark:fill-slate-900/90" />
+              <line x1="1" y1="24" x2="727" y2="24" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="0.8" />
+              <line x1="1" y1="46" x2="727" y2="46" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="1" />
+
+              <g class="font-mono text-[9px] font-semibold fill-slate-500 dark:fill-slate-400">
+                <text x="12" y="38">Load Case</text>
+                <text x="310" y="38" text-anchor="end">Base Shear V (kips)</text>
+                <text x="490" y="38" text-anchor="end">Avg Shear V÷B (plf)</text>
+                <text x="716" y="38" text-anchor="end">Code Parameters</text>
+              </g>
+
+              {showWind() && (
+                <g class="font-mono text-[9.5px]">
+                  <text x="12" y="61" class="fill-amber-700 dark:fill-amber-300 font-bold">
+                    Wind ({props.result.windLoadFactor}W)
+                  </text>
+                  <text x="310" y="61" text-anchor="end" class="fill-amber-700 dark:fill-amber-300 font-bold">
+                    {props.result.wind.base_shear_kips.toFixed(2)}
+                  </text>
+                  <text x="490" y="61" text-anchor="end" class="fill-amber-600 dark:fill-amber-400 font-semibold">
+                    {props.result.wind.base_shear_plf.toFixed(0)}
+                  </text>
+                  <text x="716" y="61" text-anchor="end" class="fill-slate-500 dark:fill-slate-400">
+                    qₕ={props.result.wind.q_h_psf.toFixed(1)} psf • Kₕ={props.result.wind.k_h.toFixed(3)} • Kₑ=
+                    {props.result.wind.criteria.k_e.toFixed(3)}
+                  </text>
+                </g>
+              )}
+
+              {showSeismic() && (
+                <g class="font-mono text-[9.5px]">
+                  {showWind() && (
+                    <line
+                      x1="1"
+                      y1="68"
+                      x2="727"
+                      y2="68"
+                      class="stroke-slate-100 dark:stroke-slate-800/70"
+                      stroke-width="0.8"
+                    />
+                  )}
+                  <text
+                    x="12"
+                    y={showWind() ? '83' : '61'}
+                    class="fill-violet-700 dark:fill-violet-300 font-bold"
+                  >
+                    Seismic ({props.result.seismicLoadFactor}E)
+                  </text>
+                  <text
+                    x="310"
+                    y={showWind() ? '83' : '61'}
+                    text-anchor="end"
+                    class="fill-violet-700 dark:fill-violet-300 font-bold"
+                  >
+                    {props.result.seismic.base_shear_kips.toFixed(2)}
+                  </text>
+                  <text
+                    x="490"
+                    y={showWind() ? '83' : '61'}
+                    text-anchor="end"
+                    class="fill-violet-600 dark:fill-violet-400 font-semibold"
+                  >
+                    {props.result.seismic.base_shear_plf.toFixed(0)}
+                  </text>
+                  <text
+                    x="716"
+                    y={showWind() ? '83' : '61'}
+                    text-anchor="end"
+                    class="fill-slate-500 dark:fill-slate-400"
+                  >
+                    SDC {props.result.seismic.sdc} • Cₛ={props.result.seismic.cs.c_s.toFixed(4)} • W=
+                    {props.result.seismic.total_weight_kips.toFixed(0)} k
+                  </text>
+                </g>
+              )}
+            </g>
+          )}
+
           {/* Footer metadata */}
           <text
             x="744"
-            y="450"
+            y={bands().footerY}
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >

@@ -46,16 +46,38 @@ export function PlanView(props: PlanViewProps) {
     };
   });
 
-  // Fit L (X) x B (Y) centered in SVG (760 x 460)
+  // Dynamic vertical bands inside a single self-contained SVG
+  const bands = createMemo(() => {
+    const modelH = 380;
+    const hasLegend = showWind() && activeRow() !== null;
+    const hasTable = activeRow() !== null;
+
+    let y = modelH + 10;
+    const legendY = y;
+    const legendH = 56;
+    if (hasLegend) y += legendH + 10;
+
+    const tableY = y;
+    // Title bar (24) + Column header (22) + 1 active-level row (24)
+    const tableH = hasTable ? 70 : 0;
+    if (hasTable) y += tableH + 10;
+
+    const footerY = y + 12;
+    const totalH = footerY + 10;
+
+    return { modelH, hasLegend, legendY, legendH, hasTable, tableY, tableH, footerY, totalH };
+  });
+
+  // Fit L (X) x B (Y) centered in top model band (760 x 380)
   const geom = createMemo(() => {
     const { L, B } = props.config;
-    const maxW = 340;
-    const maxH = 210;
+    const maxW = 360;
+    const maxH = 185;
     const pxPerFt = Math.min(maxW / L, maxH / B);
     const rectW = Math.max(110, L * pxPerFt);
     const rectH = Math.max(80, B * pxPerFt);
-    const cx = 395;
-    const cy = 238;
+    const cx = 380;
+    const cy = 190;
     const x0 = cx - rectW / 2;
     const x1 = cx + rectW / 2;
     const y0 = cy - rectH / 2;
@@ -238,13 +260,13 @@ export function PlanView(props: PlanViewProps) {
         </div>
       </div>
 
-      {/* SVG Plan Diagram */}
-      <div class="flex-1 flex items-center justify-center p-2 min-h-[420px]">
+      {/* Single Self-Contained SVG Plan Diagram with Dedicated Vertical Bands */}
+      <div class="flex-1 flex items-center justify-center p-2">
         <svg
-          viewBox="0 0 760 460"
-          class="w-full h-full max-h-[500px] select-none"
+          viewBox={`0 0 760 ${bands().totalH}`}
+          class="w-full h-auto select-none"
           role="img"
-          aria-label="2D Plan view of applied level lateral load strip across building width with story shear readout"
+          aria-label="2D Plan view of applied level lateral load strip across building width with wall pressure legend and story shear table"
         >
           <defs>
             <marker
@@ -280,7 +302,7 @@ export function PlanView(props: PlanViewProps) {
             </pattern>
           </defs>
 
-          <rect width="760" height="460" fill="url(#plan-grid)" class="text-slate-900 dark:text-slate-100" />
+          <rect width="760" height={bands().modelH} fill="url(#plan-grid)" class="text-slate-900 dark:text-slate-100" />
 
           {/* Perimeter Wind Pressure Bars (when Wind active): Amber=Windward, Sky=Leeward, Slate=Balanced Side */}
           {showWind() && activeRow() && (
@@ -472,82 +494,8 @@ export function PlanView(props: PlanViewProps) {
             B = {props.config.B} ft (N–S)
           </text>
 
-          {/* Top-left Readout Card: Applied Level Line Load + Cumulative Story Shear Below */}
-          {activeRow() && (
-            <g transform="translate(16, 14)">
-              <rect
-                width="290"
-                height={showWind() && showSeismic() ? 102 : 76}
-                rx="7"
-                class="fill-white/95 dark:fill-slate-950/90 stroke-slate-300 dark:stroke-slate-700"
-                stroke-width="1"
-              />
-              <text x="10" y="18" class="fill-slate-800 dark:fill-slate-100 font-mono text-[10px] font-bold uppercase">
-                {activeRow()!.label} ({activeRow()!.elevationFt.toFixed(1)} ft)
-              </text>
-              <text x="10" y="31" class="fill-slate-400 font-mono text-[8.5px]">
-                Strip = applied w (plf) • Story {activeRow()!.level} shear below = V÷B (plf)
-              </text>
-
-              {showWind() && (
-                <text x="10" y="50" class="fill-amber-700 dark:fill-amber-300 font-mono text-[10px] font-semibold">
-                  Wind: w = {activeRow()!.windLineLoadPlf.toFixed(0)} plf | Shear ={' '}
-                  {activeRow()!.windStoryShearPlf.toFixed(0)} plf ({activeRow()!.windStoryShearKips.toFixed(1)} k)
-                </text>
-              )}
-              {showSeismic() && (
-                <text
-                  x="10"
-                  y={showWind() ? '68' : '50'}
-                  class="fill-violet-700 dark:fill-violet-300 font-mono text-[10px] font-semibold"
-                >
-                  Seismic: w = {activeRow()!.seismicLineLoadPlf.toFixed(0)} plf | Shear ={' '}
-                  {activeRow()!.seismicStoryShearPlf.toFixed(0)} plf ({activeRow()!.seismicStoryShearKips.toFixed(1)} k)
-                </text>
-              )}
-              {showWind() && (
-                <text
-                  x="10"
-                  y={showSeismic() ? '88' : '67'}
-                  class="fill-slate-500 dark:fill-slate-400 font-mono text-[8.8px]"
-                >
-                  (+{activeRow()!.windwardPsf.toFixed(1)} ww + {Math.abs(activeRow()!.leewardPsf).toFixed(1)} lw) ×{' '}
-                  {activeRow()!.tributaryHeightFt.toFixed(1)} ft trib → w_w
-                </text>
-              )}
-            </g>
-          )}
-
-          {/* Bottom-left Wall Pressure Color Legend (matches Isometric View) */}
-          {showWind() && activeRow() && (
-            <g transform="translate(16, 404)" pointer-events="none">
-              <rect
-                width="412"
-                height="42"
-                rx="6"
-                class="fill-white/95 dark:fill-slate-950/90 stroke-slate-300 dark:stroke-slate-700"
-                stroke-width="1"
-              />
-              <text x="10" y="15" class="fill-slate-700 dark:fill-slate-200 font-mono text-[8.5px] font-bold uppercase">
-                WALL PRESSURE BARS (psf)
-              </text>
-              <rect x="10" y="23" width="10" height="10" rx="2" fill="rgba(245,158,11,0.58)" stroke="#d97706" stroke-width="0.8" />
-              <text x="24" y="31" class="fill-slate-700 dark:fill-slate-200 font-mono text-[8.8px]">
-                Windward +{activeRow()!.windwardPsf.toFixed(1)}
-              </text>
-              <rect x="136" y="23" width="10" height="10" rx="2" fill="rgba(14,165,233,0.48)" stroke="#0284c7" stroke-width="0.8" />
-              <text x="150" y="31" class="fill-slate-700 dark:fill-slate-200 font-mono text-[8.8px]">
-                Leeward {activeRow()!.leewardPsf.toFixed(1)}
-              </text>
-              <rect x="258" y="23" width="10" height="10" rx="2" fill="rgba(148,163,184,0.38)" stroke="#64748b" stroke-width="0.8" />
-              <text x="272" y="31" class="fill-slate-500 dark:fill-slate-400 font-mono text-[8.8px]">
-                Side {activeRow()!.sidePsf.toFixed(1)} (balanced ⊥)
-              </text>
-            </g>
-          )}
-
           {/* Fixed North Compass */}
-          <g transform="translate(715, 44)">
+          <g transform="translate(715, 40)">
             <circle
               r="20"
               class="fill-white/90 dark:fill-slate-900/90 stroke-slate-300 dark:stroke-slate-700"
@@ -560,10 +508,185 @@ export function PlanView(props: PlanViewProps) {
             </text>
           </g>
 
+          {/* Band Separator */}
+          {(bands().hasLegend || bands().hasTable) && (
+            <line
+              x1="16"
+              y1={bands().modelH}
+              x2="744"
+              y2={bands().modelH}
+              class="stroke-slate-200 dark:stroke-slate-800"
+              stroke-width="1"
+            />
+          )}
+
+          {/* Band 2 (inside SVG): Wall Pressure Bars Legend */}
+          {bands().hasLegend && activeRow() && (
+            <g transform={`translate(16, ${bands().legendY})`}>
+              <rect
+                width="728"
+                height={bands().legendH}
+                rx="7"
+                class="fill-slate-50/90 dark:fill-slate-950/70 stroke-slate-200 dark:stroke-slate-800"
+                stroke-width="1"
+              />
+              <text x="12" y="17" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px] font-bold uppercase">
+                WALL PRESSURE BARS (psf)
+              </text>
+              <text
+                x="716"
+                y="17"
+                text-anchor="end"
+                class="fill-amber-700 dark:fill-amber-300 font-mono text-[9px] font-semibold"
+              >
+                (+{activeRow()!.windwardPsf.toFixed(1)} ww + {Math.abs(activeRow()!.leewardPsf).toFixed(1)} lw) ×{' '}
+                {activeRow()!.tributaryHeightFt.toFixed(1)} ft trib → w_w
+              </text>
+              <line x1="12" y1="25" x2="716" y2="25" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="0.8" />
+
+              <rect x="12" y="34" width="11" height="11" rx="2" fill="rgba(245, 158, 11, 0.58)" stroke="#d97706" stroke-width="0.9" />
+              <text x="28" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                Windward +{activeRow()!.windwardPsf.toFixed(1)} psf
+              </text>
+
+              <rect x="210" y="34" width="11" height="11" rx="2" fill="rgba(14, 165, 233, 0.48)" stroke="#0284c7" stroke-width="0.9" />
+              <text x="226" y="43" class="fill-slate-700 dark:fill-slate-200 font-mono text-[9.5px]">
+                Leeward {activeRow()!.leewardPsf.toFixed(1)} psf
+              </text>
+
+              <rect x="394" y="34" width="11" height="11" rx="2" fill="rgba(148, 163, 184, 0.38)" stroke="#64748b" stroke-width="0.9" />
+              <text x="410" y="43" class="fill-slate-500 dark:fill-slate-400 font-mono text-[9.5px]">
+                Side {activeRow()!.sidePsf.toFixed(1)} psf (balanced ⊥)
+              </text>
+            </g>
+          )}
+
+          {/* Band 3 (inside SVG): Selected Level Load & Story Shear Table */}
+          {bands().hasTable && activeRow() && (
+            <g transform={`translate(16, ${bands().tableY})`}>
+              <rect
+                width="728"
+                height={bands().tableH}
+                rx="7"
+                class="fill-white dark:fill-slate-950/80 stroke-slate-200 dark:stroke-slate-800"
+                stroke-width="1"
+              />
+              <text x="12" y="16" class="fill-slate-800 dark:fill-slate-100 font-mono text-[9.5px] font-bold uppercase">
+                SELECTED LEVEL LOAD &amp; STORY {activeRow()!.level} SHEAR BELOW
+              </text>
+              <text x="716" y="16" text-anchor="end" class="fill-slate-400 font-mono text-[9px]">
+                Strip = applied w (plf) • Story shear = V÷B (plf) &amp; V (kips)
+              </text>
+
+              <rect x="1" y="24" width="726" height="22" class="fill-slate-50 dark:fill-slate-900/90" />
+              <line x1="1" y1="24" x2="727" y2="24" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="0.8" />
+              <line x1="1" y1="46" x2="727" y2="46" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="1" />
+
+              {showWind() && showSeismic() ? (
+                <g class="font-mono text-[9px] font-semibold">
+                  <text x="12" y="38" class="fill-slate-500 dark:fill-slate-400">Level</text>
+                  <text x="150" y="38" text-anchor="end" class="fill-slate-500 dark:fill-slate-400">Elev (ft)</text>
+                  <text x="242" y="38" text-anchor="end" class="fill-amber-600/80 dark:fill-amber-400/80">Wind w (plf)</text>
+                  <text x="342" y="38" text-anchor="end" class="fill-amber-700 dark:fill-amber-300">Wind V÷B (plf)</text>
+                  <text x="430" y="38" text-anchor="end" class="fill-amber-600 dark:fill-amber-400">Wind V (k)</text>
+                  <text x="526" y="38" text-anchor="end" class="fill-violet-600/80 dark:fill-violet-400/80">Seis. w (plf)</text>
+                  <text x="628" y="38" text-anchor="end" class="fill-violet-700 dark:fill-violet-300">Seis. V÷B (plf)</text>
+                  <text x="716" y="38" text-anchor="end" class="fill-violet-600 dark:fill-violet-400">Seis. V (k)</text>
+                </g>
+              ) : (
+                <g class="font-mono text-[9px] font-semibold">
+                  <text x="12" y="38" class="fill-slate-500 dark:fill-slate-400">Level</text>
+                  <text x="190" y="38" text-anchor="end" class="fill-slate-500 dark:fill-slate-400">Elev (ft)</text>
+                  <text
+                    x="365"
+                    y="38"
+                    text-anchor="end"
+                    class={showWind() ? 'fill-amber-600/80 dark:fill-amber-400/80' : 'fill-violet-600/80 dark:fill-violet-400/80'}
+                  >
+                    Applied w (plf)
+                  </text>
+                  <text
+                    x="545"
+                    y="38"
+                    text-anchor="end"
+                    class={showWind() ? 'fill-amber-700 dark:fill-amber-300' : 'fill-violet-700 dark:fill-violet-300'}
+                  >
+                    Story Shear V÷B (plf)
+                  </text>
+                  <text
+                    x="716"
+                    y="38"
+                    text-anchor="end"
+                    class={showWind() ? 'fill-amber-600 dark:fill-amber-400' : 'fill-violet-600 dark:fill-violet-400'}
+                  >
+                    Story Shear V (k)
+                  </text>
+                </g>
+              )}
+
+              {/* Active Level Data Row */}
+              <g class="font-mono text-[9.5px]">
+                <text x="12" y="61" class="fill-slate-800 dark:fill-slate-200 font-semibold">
+                  {activeRow()!.label}
+                </text>
+                {showWind() && showSeismic() ? (
+                  <>
+                    <text x="150" y="61" text-anchor="end" class="fill-slate-500">
+                      {activeRow()!.elevationFt.toFixed(1)}
+                    </text>
+                    <text x="242" y="61" text-anchor="end" class="fill-slate-600 dark:fill-slate-300">
+                      {activeRow()!.windLineLoadPlf.toFixed(0)}
+                    </text>
+                    <text x="342" y="61" text-anchor="end" class="fill-amber-600 dark:fill-amber-400 font-semibold">
+                      {activeRow()!.windStoryShearPlf.toFixed(0)}
+                    </text>
+                    <text x="430" y="61" text-anchor="end" class="fill-amber-700 dark:fill-amber-300 font-semibold">
+                      {activeRow()!.windStoryShearKips.toFixed(2)}
+                    </text>
+                    <text x="526" y="61" text-anchor="end" class="fill-slate-600 dark:fill-slate-300">
+                      {activeRow()!.seismicLineLoadPlf.toFixed(0)}
+                    </text>
+                    <text x="628" y="61" text-anchor="end" class="fill-violet-600 dark:fill-violet-400 font-semibold">
+                      {activeRow()!.seismicStoryShearPlf.toFixed(0)}
+                    </text>
+                    <text x="716" y="61" text-anchor="end" class="fill-violet-700 dark:fill-violet-300 font-semibold">
+                      {activeRow()!.seismicStoryShearKips.toFixed(2)}
+                    </text>
+                  </>
+                ) : (
+                  <>
+                    <text x="190" y="61" text-anchor="end" class="fill-slate-500">
+                      {activeRow()!.elevationFt.toFixed(1)}
+                    </text>
+                    <text x="365" y="61" text-anchor="end" class="fill-slate-600 dark:fill-slate-300">
+                      {(showWind() ? activeRow()!.windLineLoadPlf : activeRow()!.seismicLineLoadPlf).toFixed(0)}
+                    </text>
+                    <text
+                      x="545"
+                      y="61"
+                      text-anchor="end"
+                      class={showWind() ? 'fill-amber-600 dark:fill-amber-400 font-semibold' : 'fill-violet-600 dark:fill-violet-400 font-semibold'}
+                    >
+                      {(showWind() ? activeRow()!.windStoryShearPlf : activeRow()!.seismicStoryShearPlf).toFixed(0)}
+                    </text>
+                    <text
+                      x="716"
+                      y="61"
+                      text-anchor="end"
+                      class={showWind() ? 'fill-amber-700 dark:fill-amber-300 font-semibold' : 'fill-violet-700 dark:fill-violet-300 font-semibold'}
+                    >
+                      {(showWind() ? activeRow()!.windStoryShearKips : activeRow()!.seismicStoryShearKips).toFixed(2)}
+                    </text>
+                  </>
+                )}
+              </g>
+            </g>
+          )}
+
           {/* Footer metadata */}
           <text
             x="744"
-            y="448"
+            y={bands().footerY}
             text-anchor="end"
             class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >
