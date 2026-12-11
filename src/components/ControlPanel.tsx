@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import {
   BUILDING_PRESETS,
+  DEAD_LOAD_PRESETS,
   HAZARD_PRESETS,
   LFRS_OPTIONS,
   SITE_CLASS_OPTIONS,
@@ -732,16 +733,55 @@ export function ControlPanel(props: ControlPanelProps) {
             </div>
 
             {/* Dead loads for seismic weight */}
-            <div class="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <div class="text-[11px] font-mono font-semibold uppercase tracking-wider text-slate-500">
-                Seismic Weight Dead Loads (psf)
+            <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-[11px] font-mono font-semibold uppercase tracking-wider text-slate-500">
+                  Seismic Weight Dead Loads (psf)
+                </div>
+                {props.result && (
+                  <span class="font-mono text-[11px] font-semibold text-violet-600 dark:text-violet-400">
+                    W = {props.result.seismic.total_weight_kips.toFixed(0)} k
+                  </span>
+                )}
               </div>
+
+              {/* Construction Assembly Quick-Presets */}
+              <div class="flex flex-wrap gap-1">
+                {DEAD_LOAD_PRESETS.map((dp) => {
+                  const isMatch = () =>
+                    props.config.dlFloor === dp.dlFloor &&
+                    props.config.dlRoof === dp.dlRoof &&
+                    props.config.dlWall === dp.dlWall;
+                  return (
+                    <button
+                      type="button"
+                      title={`${dp.note} (${dp.dlFloor} / ${dp.dlRoof} / ${dp.dlWall} psf)`}
+                      onClick={() =>
+                        props.onPatch({
+                          dlFloor: dp.dlFloor,
+                          dlRoof: dp.dlRoof,
+                          dlWall: dp.dlWall,
+                          preset: null,
+                        })
+                      }
+                      class={`px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                        isMatch()
+                          ? 'border-violet-500 bg-violet-50 dark:bg-violet-950/60 text-violet-800 dark:text-violet-200'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:border-violet-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {dp.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div class="grid grid-cols-3 gap-2">
                 {(
                   [
-                    ['dlFloor', 'Floor', 10, 120],
-                    ['dlRoof', 'Roof', 10, 80],
-                    ['dlWall', 'Ext. Wall', 0, 50],
+                    ['dlFloor', 'Floor', 5, 200],
+                    ['dlRoof', 'Roof', 5, 150],
+                    ['dlWall', 'Ext. Wall', 0, 100],
                   ] as const
                 ).map(([key, label, min, max]) => (
                   <div class="space-y-1">
@@ -762,6 +802,10 @@ export function ControlPanel(props: ControlPanelProps) {
                   </div>
                 ))}
               </div>
+
+              <p class="text-[10.5px] text-slate-400 dark:text-slate-500 leading-snug">
+                Include partitions (min. 10 psf where partition loads apply) and permanent MEP/roof equipment in W.
+              </p>
             </div>
           </div>
         )}

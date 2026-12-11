@@ -223,6 +223,58 @@ export const HAZARD_PRESETS: HazardPreset[] = [
   },
 ];
 
+export interface DeadLoadPreset {
+  id: string;
+  label: string;
+  note: string;
+  dlFloor: number;
+  dlRoof: number;
+  dlWall: number;
+}
+
+export const DEAD_LOAD_PRESETS: DeadLoadPreset[] = [
+  {
+    id: 'wood-light',
+    label: 'Light-Frame Wood',
+    note: 'Wood framing + drywall/MEP',
+    dlFloor: 20,
+    dlRoof: 15,
+    dlWall: 12,
+  },
+  {
+    id: 'wood-gypcrete',
+    label: 'Wood + Gypcrete',
+    note: 'Multifamily topping slab + partitions',
+    dlFloor: 35,
+    dlRoof: 20,
+    dlWall: 15,
+  },
+  {
+    id: 'steel-composite',
+    label: 'Steel + Composite',
+    note: 'Metal deck slab + stud/curtain wall',
+    dlFloor: 65,
+    dlRoof: 25,
+    dlWall: 20,
+  },
+  {
+    id: 'cmu-bearing',
+    label: 'Masonry (CMU)',
+    note: 'Grouted 8" CMU walls + light roof',
+    dlFloor: 65,
+    dlRoof: 20,
+    dlWall: 75,
+  },
+  {
+    id: 'cip-concrete',
+    label: 'CIP Concrete',
+    note: '~8" concrete slab + cladding',
+    dlFloor: 110,
+    dlRoof: 95,
+    dlWall: 35,
+  },
+];
+
 export const lateralConfigSchema = z.object({
   code: z.enum(['ibc2015', 'ibc2018', 'ibc2021', 'ibc2024']),
   view: z.enum(['iso', 'elev', 'plan']),
