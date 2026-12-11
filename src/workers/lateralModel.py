@@ -29,13 +29,16 @@ from aeclib.us.structural.wind import (
     ENVELOPE_MIN_WALL_PRESSURE_PSF,
     WindProcedure,
     build_wind_criteria,
-    calc_directional_pressures,
+    calc_directional_wind_pressure,
     calc_end_zone_width_a,
-    calc_envelope_pressures,
+    calc_envelope_wind_pressure,
     calc_ke,
     calc_mean_roof_height,
     calc_parapet_wind_pressures,
     calc_qz,
+    get_envelope_gcpf,
+    get_roof_cp,
+    get_wall_cp,
     validate_envelope_eligibility,
 )
 
@@ -143,34 +146,36 @@ def _eval_directional_wind(
     qh_res = calc_qz(v, mean_h, exp, k_d=k_d, k_zt=k_zt, k_e=k_e, edition=ed)
     q_h = float(qh_res["q_z_psf"])
 
-    pressures = calc_directional_pressures(
-        q_h_psf=q_h,
-        length_parallel_ft=length_parallel,
-        width_perpendicular_ft=width_perp,
+    wall_cp = get_wall_cp(length_parallel, width_perp)
+    roof_cp = get_roof_cp(
         mean_roof_height_ft=mean_h,
+        length_parallel_ft=length_parallel,
         roof_pitch_deg=pitch,
         wind_normal_to_ridge=wind_normal_to_ridge,
-        gust_factor=g,
-        gc_pi_pos=criteria["gc_pi_pos"],
-        gc_pi_neg=criteria["gc_pi_neg"],
-        load_factor=w_factor,
     )
+    gc_pi_pos = float(criteria["gc_pi_pos"])
+    gc_pi_neg = float(criteria["gc_pi_neg"])
+
+    leeward_p = calc_directional_wind_pressure(q_h, wall_cp["leeward"], g, q_h, gc_pi_pos, gc_pi_neg)
+    side_p = calc_directional_wind_pressure(q_h, wall_cp["side"], g, q_h, gc_pi_pos, gc_pi_neg)
+    roof_ww_neg_p = calc_directional_wind_pressure(q_h, roof_cp["windward_neg"], g, q_h, gc_pi_pos, gc_pi_neg)
+    roof_ww_pos_p = calc_directional_wind_pressure(q_h, roof_cp["windward_pos"], g, q_h, gc_pi_pos, gc_pi_neg)
+    roof_lw_p = calc_directional_wind_pressure(q_h, roof_cp["leeward"], g, q_h, gc_pi_pos, gc_pi_neg)
 
     # Parapet horizontal thrust on rectangular box top edge
     parapet_net_psf = 0.0
     parapet_plf = 0.0
     if parapet_h > 0:
         qp_psf = calc_qz(v, eave_h + parapet_h, exp, k_d=k_d, k_zt=k_zt, k_e=k_e, edition=ed)["q_z_psf"]
-        parapet_p = calc_parapet_wind_pressures(qp_psf, load_factor=w_factor)
-        parapet_net_psf = float(parapet_p["net_lateral_psf"])
+        parapet_p = calc_parapet_wind_pressures(qp_psf)
+        parapet_net_psf = float(parapet_p["net_lateral_psf"]) * w_factor
         parapet_plf = parapet_net_psf * parapet_h
 
     # Projected horizontal roof thrust on sloped roof geometry (wind normal to ridge)
     roof_horiz_plf = 0.0
-    roof_cp = pressures["roof_cp"]
     if roof_rise > 0 and roof_cp["mode"] == "normal_to_ridge":
-        case_pos_psf = q_h * g * (roof_cp["windward_pos"] - roof_cp["leeward"]) * w_factor
-        case_neg_psf = q_h * g * (roof_cp["windward_neg"] - roof_cp["leeward"]) * w_factor
+        case_pos_psf = (roof_ww_pos_p["external_psf"] - roof_lw_p["external_psf"]) * w_factor
+        case_neg_psf = (roof_ww_neg_p["external_psf"] - roof_lw_p["external_psf"]) * w_factor
         gov_roof_psf = max(0.0, case_pos_psf, case_neg_psf)
         hip_ratio = max(0.5, 1.0 - (0.5 * slope_run / max(width_perp, 1.0))) if roof_type == "hip" else 1.0
         roof_horiz_plf = gov_roof_psf * roof_rise * hip_ratio
@@ -182,9 +187,8 @@ def _eval_directional_wind(
         z_run += sh
         elevations.append(z_run)
 
-    wall_cp = pressures["wall_cp"]
     ww_cp = float(wall_cp["windward"])
-    leeward_ext_psf = float(pressures["leeward_psf"])  # already factored
+    leeward_ext_psf = float(leeward_p["external_psf"]) * w_factor
     leeward_lateral_psf = abs(leeward_ext_psf)
 
     z_grade_top = 0.5 * story_heights[0]
@@ -253,14 +257,14 @@ def _eval_directional_wind(
 
     surface_pressures = {
         "windward_at_eave_psf": round(pressure_profile[-1]["windward_psf"], 2),
-        "leeward_psf": round(pressures["leeward_psf"], 2),
-        "side_psf": round(pressures["side_psf"], 2),
-        "roof_windward_neg_psf": round(pressures["roof_windward_neg_psf"], 2),
-        "roof_windward_pos_psf": round(pressures["roof_windward_pos_psf"], 2),
-        "roof_leeward_psf": round(pressures["roof_leeward_psf"], 2),
+        "leeward_psf": round(leeward_ext_psf, 2),
+        "side_psf": round(side_p["external_psf"] * w_factor, 2),
+        "roof_windward_neg_psf": round(roof_ww_neg_p["external_psf"] * w_factor, 2),
+        "roof_windward_pos_psf": round(roof_ww_pos_p["external_psf"] * w_factor, 2),
+        "roof_leeward_psf": round(roof_lw_p["external_psf"] * w_factor, 2),
         "parapet_net_psf": round(parapet_net_psf, 2),
-        "internal_pos_psf": round(pressures["internal_pos_psf"], 2),
-        "internal_neg_psf": round(pressures["internal_neg_psf"], 2),
+        "internal_pos_psf": round(leeward_p["internal_pos_psf"] * w_factor, 2),
+        "internal_neg_psf": round(leeward_p["internal_neg_psf"] * w_factor, 2),
     }
 
     advisories: List[Dict[str, str]] = []
@@ -369,15 +373,28 @@ def _eval_envelope_wind(
     end_w = min(float(edge_a["two_a_ft"]), width_perp)
     int_w = max(0.0, width_perp - end_w)
 
-    pressures = calc_envelope_pressures(
-        q_h_psf=q_h,
-        roof_pitch_deg=pitch,
-        load_case=load_case,
-        gc_pi_pos=criteria["gc_pi_pos"],
-        gc_pi_neg=criteria["gc_pi_neg"],
-        load_factor=w_factor,
-    )
-    gcpf = pressures["gcpf"]["zones"]
+    gcpf_res = get_envelope_gcpf(roof_pitch_deg=pitch, load_case=load_case)
+    gcpf = gcpf_res["zones"]
+    gc_pi_pos = float(criteria["gc_pi_pos"])
+    gc_pi_neg = float(criteria["gc_pi_neg"])
+
+    zone_pressures: Dict[str, Dict[str, float]] = {}
+    for zone_name, coeff in gcpf.items():
+        zp = calc_envelope_wind_pressure(q_h, coeff, gc_pi_pos=gc_pi_pos, gc_pi_neg=gc_pi_neg)
+        zone_pressures[zone_name] = {
+            "gc_pf": coeff,
+            "external_psf": round(zp["external_psf"] * w_factor, 2),
+            "with_pos_gcpi_psf": round(zp["with_pos_gcpi_psf"] * w_factor, 2),
+            "with_neg_gcpi_psf": round(zp["with_neg_gcpi_psf"] * w_factor, 2),
+        }
+
+    if load_case == "A":
+        ww_int, lw_int, ww_end, lw_end = "1", "4", "1E", "4E"
+    else:
+        ww_int, lw_int, ww_end, lw_end = "5", "6", "5E", "6E"
+
+    wall_net_int_psf = q_h * (gcpf[ww_int] - gcpf[lw_int]) * w_factor
+    wall_net_end_psf = q_h * (gcpf[ww_end] - gcpf[lw_end]) * w_factor
 
     parapet_net_psf = 0.0
     parapet_plf = 0.0
@@ -385,8 +402,8 @@ def _eval_envelope_wind(
         qp_psf = calc_qz(
             v, eave_h + parapet_h, exp, k_d=k_d, k_zt=k_zt, k_e=k_e, edition=ed, procedure=WindProcedure.ENVELOPE
         )["q_z_psf"]
-        parapet_p = calc_parapet_wind_pressures(qp_psf, load_factor=w_factor)
-        parapet_net_psf = float(parapet_p["net_lateral_psf"])
+        parapet_p = calc_parapet_wind_pressures(qp_psf)
+        parapet_net_psf = float(parapet_p["net_lateral_psf"]) * w_factor
         parapet_plf = parapet_net_psf * parapet_h
 
     # Sloped roof / gable end-wall triangle horizontal thrust on the rectangular box
@@ -427,8 +444,6 @@ def _eval_envelope_wind(
         elevations.append(z_run)
 
     n_stories = len(story_heights)
-    wall_net_end_psf = float(pressures["wall_net_end_zone_psf"])
-    wall_net_int_psf = float(pressures["wall_net_interior_zone_psf"])
 
     calc_levels: List[Dict[str, Any]] = []
     min_levels: List[Dict[str, Any]] = []
@@ -514,20 +529,18 @@ def _eval_envelope_wind(
             "force_kips": round(g_force, 4),
         }
 
-    zone_pressures = pressures["zones"]
-    wz = pressures["wall_zones"]
     surface_pressures = {
-        "windward_end_zone_psf": zone_pressures[wz["windward_end"]]["external_psf"],
-        "windward_interior_zone_psf": zone_pressures[wz["windward_interior"]]["external_psf"],
-        "leeward_end_zone_psf": zone_pressures[wz["leeward_end"]]["external_psf"],
-        "leeward_interior_zone_psf": zone_pressures[wz["leeward_interior"]]["external_psf"],
+        "windward_end_zone_psf": zone_pressures[ww_end]["external_psf"],
+        "windward_interior_zone_psf": zone_pressures[ww_int]["external_psf"],
+        "leeward_end_zone_psf": zone_pressures[lw_end]["external_psf"],
+        "leeward_interior_zone_psf": zone_pressures[lw_int]["external_psf"],
         "roof_windward_end_zone_psf": zone_pressures["2E"]["external_psf"],
         "roof_windward_interior_zone_psf": zone_pressures["2"]["external_psf"],
         "roof_leeward_end_zone_psf": zone_pressures["3E"]["external_psf"],
         "roof_leeward_interior_zone_psf": zone_pressures["3"]["external_psf"],
         "parapet_net_psf": round(parapet_net_psf, 2),
-        "internal_pos_psf": round(q_h * criteria["gc_pi_pos"] * w_factor, 2),
-        "internal_neg_psf": round(q_h * criteria["gc_pi_neg"] * w_factor, 2),
+        "internal_pos_psf": round(q_h * gc_pi_pos * w_factor, 2),
+        "internal_neg_psf": round(q_h * gc_pi_neg * w_factor, 2),
     }
 
     pressure_profile = [
@@ -592,7 +605,7 @@ def _eval_envelope_wind(
         },
         "k_h": qh_res["k_z"],
         "q_h_psf": round(q_h, 4),
-        "gcpf": pressures["gcpf"],
+        "gcpf": gcpf_res,
         "zone_pressures": zone_pressures,
         "surface_pressures": surface_pressures,
         "pressure_profile": pressure_profile,
@@ -678,12 +691,13 @@ def _eval_seismic_elf(
     base_shear_res = calc_seismic_base_shear(
         c_s=cs_res["c_s"],
         total_weight_kips=total_weight_kips,
-        load_factor=s_factor,
     )
+    unfactored_base_shear_kips = float(base_shear_res["base_shear_kips"])
+    factored_base_shear_kips = round(unfactored_base_shear_kips * s_factor, 4)
     dist_res = calc_seismic_vertical_distribution(
         story_weights_kips=story_weights_kips,
         elevations_ft=elevations,
-        base_shear_kips=base_shear_res["factored_base_shear_kips"],
+        base_shear_kips=factored_base_shear_kips,
         k_exponent=k_exp,
     )
 
@@ -738,7 +752,7 @@ def _eval_seismic_elf(
         "k_exponent": k_exp,
         "cs": cs_res,
         "total_weight_kips": total_weight_kips,
-        "unfactored_base_shear_kips": base_shear_res["unfactored_base_shear_kips"],
+        "unfactored_base_shear_kips": unfactored_base_shear_kips,
         "levels": levels,
         "base_shear_kips": reconciled_v,
         "base_shear_plf": base_shear_plf,
