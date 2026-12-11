@@ -749,15 +749,17 @@ export function ControlPanel(props: ControlPanelProps) {
               <div class="flex flex-wrap gap-1">
                 {DEAD_LOAD_PRESETS.map((dp) => {
                   const isMatch = () =>
+                    props.config.dlFloor1 === dp.dlFloor1 &&
                     props.config.dlFloor === dp.dlFloor &&
                     props.config.dlRoof === dp.dlRoof &&
                     props.config.dlWall === dp.dlWall;
                   return (
                     <button
                       type="button"
-                      title={`${dp.note} (${dp.dlFloor} / ${dp.dlRoof} / ${dp.dlWall} psf)`}
+                      title={`${dp.note} (L1: ${dp.dlFloor1} / Typ: ${dp.dlFloor} / Roof: ${dp.dlRoof} / Wall: ${dp.dlWall} psf)`}
                       onClick={() =>
                         props.onPatch({
+                          dlFloor1: dp.dlFloor1,
                           dlFloor: dp.dlFloor,
                           dlRoof: dp.dlRoof,
                           dlWall: dp.dlWall,
@@ -776,20 +778,22 @@ export function ControlPanel(props: ControlPanelProps) {
                 })}
               </div>
 
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid grid-cols-2 gap-2">
                 {(
                   [
-                    ['dlFloor', 'Floor', 5, 200],
-                    ['dlRoof', 'Roof', 5, 150],
-                    ['dlWall', 'Ext. Wall', 0, 100],
+                    ['dlFloor1', '1st Floor (L1)', 5, 250, props.config.stories < 2],
+                    ['dlFloor', 'Typ. Floor', 5, 200, props.config.stories < 3],
+                    ['dlRoof', 'Roof', 5, 150, false],
+                    ['dlWall', 'Ext. Wall', 0, 100, false],
                   ] as const
-                ).map(([key, label, min, max]) => (
+                ).map(([key, label, min, max, isDisabled]) => (
                   <div class="space-y-1">
                     <label class="block text-[11px] text-slate-500">{label}</label>
                     <input
                       type="number"
                       min={min}
                       max={max}
+                      disabled={isDisabled}
                       value={props.config[key]}
                       onInput={(e) => {
                         const n = Number(e.currentTarget.value);
@@ -797,7 +801,7 @@ export function ControlPanel(props: ControlPanelProps) {
                           props.onPatch({ [key]: n, preset: null });
                         }
                       }}
-                      class="w-full px-2 py-1 rounded text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      class="w-full px-2 py-1 rounded text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 disabled:opacity-40"
                     />
                   </div>
                 ))}

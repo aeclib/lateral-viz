@@ -24,6 +24,7 @@ const NUMERIC_KEYS: (keyof LateralConfig)[] = [
   'Sds',
   'Sd1',
   'R',
+  'dlFloor1',
   'dlFloor',
   'dlRoof',
   'dlWall',

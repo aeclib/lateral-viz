@@ -29,6 +29,8 @@ describe('URL query param serialization (urlSync)', () => {
       site: 'CD' as const,
       lfrs: 'conc_sw' as const,
       R: 5,
+      dlFloor1: 120,
+      dlFloor: 35,
       T: 0.65,
     };
 
@@ -36,6 +38,7 @@ describe('URL query param serialization (urlSync)', () => {
     expect(query).toContain('v=1');
     expect(query).toContain('code=ibc2018');
     expect(query).toContain('wproc=envelope');
+    expect(query).toContain('dlFloor1=120');
     expect(query).toContain('consKe=0');
 
     const { config, adjustedKeys } = decodeQueryToConfig(query);

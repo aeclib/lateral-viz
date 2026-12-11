@@ -56,6 +56,7 @@ export interface LateralConfig {
   Sd1: number;
   lfrs: LfrsType;
   R: number;
+  dlFloor1: number;
   dlFloor: number;
   dlRoof: number;
   dlWall: number;

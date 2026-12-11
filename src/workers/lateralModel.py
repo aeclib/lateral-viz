@@ -632,6 +632,7 @@ def _eval_seismic_elf(
     plan_area = length_parallel * width_perp
     perimeter = 2.0 * (length_parallel + width_perp)
     dl_floor = float(cfg["dlFloor"])
+    dl_floor1 = float(cfg.get("dlFloor1", dl_floor))
     dl_roof = float(cfg["dlRoof"])
     dl_wall = float(cfg["dlWall"])
     n_stories = len(story_heights)
@@ -645,7 +646,12 @@ def _eval_seismic_elf(
     story_weights_kips: List[float] = []
     for idx in range(n_stories):
         is_roof = idx == n_stories - 1
-        slab_psf = dl_roof if is_roof else dl_floor
+        if is_roof:
+            slab_psf = dl_roof
+        elif idx == 0:
+            slab_psf = dl_floor1
+        else:
+            slab_psf = dl_floor
         trib_wall_h = 0.5 * story_heights[idx] if is_roof else 0.5 * (story_heights[idx] + story_heights[idx + 1])
         w_lbs = plan_area * slab_psf + perimeter * trib_wall_h * dl_wall
         story_weights_kips.append(round(w_lbs / 1000.0, 4))
