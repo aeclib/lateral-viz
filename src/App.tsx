@@ -206,7 +206,7 @@ export default function App() {
           rel="noreferrer"
           class="text-sky-600 dark:text-sky-400 hover:underline font-semibold"
         >
-          aeclib{aeclibVer() ? ` v${aeclibVer()}` : ''}
+          aeclib
         </a>{' '}
         •{' '}
         <button
